@@ -191,10 +191,6 @@ dialog :is(.modal-head,.modal-footer) { border-color: var(--line); }
 .machine-access-fields input[type=checkbox] { width:auto; }
 @media(max-width:650px){ .machine-access-fields { grid-template-columns:1fr; } }
 
-#content { --section-ink:var(--accent); --section-tint:var(--accent-soft); }
-#content[data-area="Provisioning"] { --section-ink:var(--violet); --section-tint:var(--violet-soft); }
-#content[data-area="Automation"] { --section-ink:var(--blue); --section-tint:var(--blue-soft); }
-#content[data-area="Resources"] { --section-ink:var(--orange); --section-tint:var(--orange-soft); }
 .connection-status { min-width:0; }
 #connection-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .appearance-control {
@@ -209,11 +205,12 @@ dialog :is(.modal-head,.modal-footer) { border-color: var(--line); }
 .appearance-control .bi { position:absolute; pointer-events:none; }
 .appearance-icon { left:10px; color:var(--accent); }
 .appearance-control .bi-chevron-down { right:9px; font-size:10px; }
-.page-heading { display:flex; align-items:center; gap:14px; min-width:0; }
+.page-heading { display:flex; align-items:center; gap:10px; min-width:0; }
 .page-heading > div { min-width:0; }
-.page-symbol {
-  display:grid; place-items:center; flex:none; height:44px; width:44px; border-radius:13px;
-  background:var(--section-tint); color:var(--section-ink); font-size:23px;
+.page-symbol { display:block; flex:none; width:48px; height:48px; }
+.page-symbol.bi {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:13px;
+  background:var(--accent-soft); color:var(--accent); font-size:23px;
 }
 .title h1,.lab-page-head h1,.media-heading h1 { letter-spacing:-.038em; font-weight:665; }
 .workspace-bar, .workspace-rail { font-variant-numeric:tabular-nums; }
@@ -252,8 +249,9 @@ button[aria-busy="true"]::after, .loading-status::before {
   #refresh .refresh-label { display:none; }
   #refresh { height:36px; width:36px; justify-content:center; padding:0; font-size:15px; flex:none; }
   .appearance-control select { height:36px; }
-  .page-heading { gap:10px; }
-  .page-symbol { width:36px; height:36px; font-size:18px; border-radius:10px; }
+  .page-heading { gap:8px; }
+  .page-symbol { width:38px; height:38px; }
+  .page-symbol.bi { width:36px; height:36px; font-size:18px; border-radius:10px; }
 }
 @media(max-width:460px){
   .workspace-bar .workspace-location { display:none; }

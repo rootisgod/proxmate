@@ -538,8 +538,9 @@ function drawLabList(area,kind) {
     const heading = filtered ? 'No matches' : packs ? 'No saved lab packs yet' : 'No deployments yet';
     const detail = filtered ? 'Try a different name or clear your filters.' : packs ?
       'Create your first lab or import a pack to define the machines and steps.' : 'Deploy a reviewed pack to follow each machine and its job log here.';
-    area.innerHTML = '<div class="lab-list-empty"><span aria-hidden="true" class="lab-empty-mark bi bi-' +
-      (filtered ? 'search' : packs ? 'box-seam' : 'clock-history') + '"></span><h2>' + heading + '</h2><p>' + detail + '</p>' +
+    const mark = filtered ? '<span aria-hidden="true" class="lab-empty-mark bi bi-search"></span>' :
+      workspaceArtwork('empty-' + kind,'lab-illustration');
+    area.innerHTML = '<div class="lab-list-empty">' + mark + '<h2>' + heading + '</h2><p>' + detail + '</p>' +
       (filtered ? '<button type="button">Clear filters</button>' : packs ? '<a href="/api/simple/labs/example" download>Download example pack</a>' :
         '<button type="button">Browse saved packs</button>') + '</div>';
     if (filtered) area.querySelector('button').onclick = () => {

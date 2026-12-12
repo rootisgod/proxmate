@@ -179,6 +179,7 @@
   #lab-fields .design-intents { grid-template-columns:1fr }
   .lab-page-actions { width:100% }
 }
+.lab-illustration { display:block;width:98px;height:56px;margin:0 auto 13px }
 .lab-empty-mark { width:40px;height:40px;display:inline-grid;place-items:center;margin-bottom:13px;border:1px solid var(--line);border-radius:9px;background:var(--surface-soft);color:var(--muted);font-size:1.2rem }
 #design-roles>button { display:flex;align-items:flex-start;gap:8px }
 #design-roles>button>.bi { flex:none;color:var(--muted);font-size:.93em;margin-top:2px }

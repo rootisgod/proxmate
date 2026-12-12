@@ -2888,7 +2888,10 @@ test('Labs lists support retries and filters, and saved packs retain frozen step
     doc.querySelector('#lab-packs button').click();await f.settle();
     const search=doc.querySelector('.lab-library input[type=search]');
     search.value='absent';search.dispatchEvent(new w.Event('input'));
-    assert.match(doc.querySelector('#lab-packs').textContent,/No matches/);doc.querySelector('#lab-packs button').click();
+    assert.match(doc.querySelector('#lab-packs').textContent,/No matches/);
+    assert.ok(doc.querySelector('#lab-packs .bi-search'));
+    assert.equal(doc.querySelector('#lab-packs svg'),null);
+    doc.querySelector('#lab-packs button').click();
     doc.querySelector('[data-lab-list=runs]').click();await f.settle();assert.match(doc.querySelector('#lab-runs').textContent,/No deployments yet/);
     doc.querySelector('[data-lab-list=packs]').click();await f.settle();
     doc.querySelector('#lab-packs [data-pack-action=edit]').click();await f.settle();
@@ -2940,6 +2943,33 @@ test('Create machine filters large template and saved build lists independently'
     assert.equal(matches('#saved-builds','').length,builds.length);
     assert.deepEqual(f.errors,[]);
   }finally{f.close()}
+});
+
+test('primary headings and empty lab views use local decorative illustrations',async()=>{
+  const art=new JSDOM(fs.readFileSync('static/workspace-art.svg','utf8'),{contentType:'image/svg+xml'});
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  w.fetch=(url,opts)=>['/api/simple/labs/packs','/api/simple/labs/runs'].includes(url)
+    ? Promise.resolve({ok:true,json:async()=>[]}) : fetch(url,opts);
+  function checkArt(container,id){
+    const icon=doc.querySelector(container+' svg[aria-hidden=true]');
+    assert.ok(icon,id);
+    assert.equal(icon.querySelector('use').getAttribute('href'),'/static/workspace-art.svg#'+id);
+    assert.ok(art.window.document.querySelector('symbol#'+id),id);
+  }
+  try{
+    for(const link of doc.querySelectorAll('#workspace-nav .nav-section [data-view]')){
+      link.click();await f.settle();
+      checkArt('.page-heading',link.dataset.view);
+      if(link.dataset.view==='labs'){
+        checkArt('#lab-packs','empty-packs');
+        doc.querySelector('[data-lab-list=runs]').click();await f.settle();
+        checkArt('#lab-runs','empty-runs');
+      }
+    }
+    doc.querySelector('.advanced-nav [data-view=overview]').click();await f.settle();
+    assert.ok(doc.querySelector('.page-heading .bi-speedometer2[aria-hidden=true]'));
+    assert.deepEqual(f.errors,[]);
+  }finally{art.window.close();f.close()}
 });
 
 test('workspace navigation has named destinations and preserves routes through browser history',async()=>{

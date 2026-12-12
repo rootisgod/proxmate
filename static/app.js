@@ -110,9 +110,16 @@ async function refresh(){
   }
 }
 
+function workspaceArtwork(id,className){
+  return `<svg class="${esc(className)}" fill="none" aria-hidden="true" focusable="false"><use href="/static/workspace-art.svg#${esc(id)}"></use></svg>`;
+}
+
 function workspaceHeading(name,sub){
-  const icon=$('#workspace-nav button[aria-current=page] .bi')?.className||'bi bi-grid';
-  return `<div class="page-heading"><span class="page-symbol ${esc(icon)}" aria-hidden="true"></span><div><h1>${name}</h1><p>${sub}</p></div></div>`;
+  const page=$('#workspace-nav button[aria-current=page]');
+  const mark=page?.closest('.nav-section')
+    ? workspaceArtwork(page.dataset.view,'page-symbol')
+    : `<span class="page-symbol ${esc(page?.querySelector('.bi')?.className||'bi bi-grid')}" aria-hidden="true"></span>`;
+  return `<div class="page-heading">${mark}<div><h1>${name}</h1><p>${sub}</p></div></div>`;
 }
 // Each wizard decides which steps are editable and supplies the corresponding buttons.
 function renderWizardSteps(list, active, labels) {
@@ -182,7 +189,6 @@ function workspaceLocation(active=view){
     if(selected){
       link.setAttribute('aria-current','page');
       const group=link.closest('[role=group]')?.getAttribute('aria-label')||'More tools';
-      $('#content').dataset.area=group;
       $('#workspace-group').textContent=group;
       $('#workspace-location').textContent=active==='machine'?'Machine details':link.textContent.trim();
       document.title=$('#workspace-location').textContent+' · Proxmate';
