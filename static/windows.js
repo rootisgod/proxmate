@@ -1,5 +1,19 @@
 const editionCache=new Map();
 
+function serverInstaller(iso) {
+  return iso.windows_label?.startsWith('Windows Server');
+}
+
+function windowsMedia(dest,local) {
+  const priority=iso=>iso.windows_label==='Windows Server 2025'?3:serverInstaller(iso)?2:iso.windows_label?1:0;
+  return [...dest.isos,...local].sort((a,b)=>priority(b)-priority(a)||
+    Number(a.id.startsWith('library:'))-Number(b.id.startsWith('library:'))||a.label.localeCompare(b.label));
+}
+
+function preferredWindowsEdition(editions) {
+  return editions.find(e=>e.desktop && /standard/i.test(e.name)) || editions.find(e=>e.desktop) || editions[0];
+}
+
 function freshWindowsSettings(d){
   const edition=d.source_kind==='template'?null:(d.editions||[]).find(e=>String(e.index)===String(d.edition));
   const settings=simpleOptions.windows_settings||[],programs=simpleOptions.common_programs||[];
@@ -102,7 +116,7 @@ function windowsSourceFields(d){
   }else{
     const all=simpleSources(), candidates=all.filter(s=>s.windows_label);
     const sources=d.all_media||!candidates.length?all:candidates;
-    if(!sources.some(s=>s.id===d.source))d.source=sources[0]?.id||'';
+    if(!sources.some(s=>s.id===d.source))d.source=candidates.find(serverInstaller)?.id||'';
     const selected=sources.find(s=>s.id===d.source);
     const location=s=>s.id.startsWith('library:')?s.label:s.id;
     const labels=sources.map(s=>{
@@ -110,8 +124,9 @@ function windowsSourceFields(d){
       const repeated=category&&sources.filter(other=>other.windows_label===category).length>1;
       return [s.id,d.all_media||!category?location(s):category+(repeated?' · '+location(s):'')];
     });
+    if(!selected||!candidates.some(serverInstaller))labels.unshift(['',sources.length?'Choose an ISO':'No ISOs available']);
     html+=ws('source','Windows Server ISO',labels,d.source)+ws('edition','Windows edition',(d.editions||[]).map(e=>[e.index,e.label]),d.edition)+
-      '<div class="media-tools"><details id="iso-details"><summary>ISO details</summary><small>'+esc(selected?location(selected):'No ISO found')+'</small></details>'+wc('all_media','Browse all media',d.all_media)+'</div>';
+      '<div class="media-tools"><details id="iso-details"><summary>ISO details</summary><small>'+esc(selected?location(selected):'No ISO selected')+'</small></details>'+wc('all_media','Browse all media',d.all_media)+'</div>';
   }
   return html;
 }
@@ -183,7 +198,7 @@ function bindWindowsFields(d){
         if(dest){d.template_id=src.vmid;Object.assign(d,{node:dest.node,storage:dest.storage,bridge:dest.bridge,iso_storage:dest.iso_storage,management_cidr:dest.management_cidr,scope_edited:false})}
       }
       redrawMachineFields(name);
-      if(d.source_kind==='template'){setButtonBusy($('#simple-next'),false);$('#simple-error').textContent=''}
+      if(d.source_kind==='template'){setBuildBusy(false);$('#simple-error').textContent=''}
       else await loadEditions();
     };
   }

@@ -50,7 +50,10 @@ run_host() { bash "$tmp/install-proxmox-lxc.sh" "$@"; }
 # script(1) supplies the same interactive stdin as a Proxmox shell.
 interactive() { script -qec "bash '$tmp/install-proxmox-lxc.sh' $1" /dev/null; }
 : > "$CALLS"
-run_host --plan | grep -q '32 GiB on local-lvm'
+# Let the installer finish both preview lines. An early grep exit can cause SIGPIPE under pipefail.
+plan=$(run_host --plan)
+grep -q '32 GiB on local-lvm' <<< "$plan"
+grep -Fxq 'Templates: local. Network: DHCP on vmbr0. Start at boot: yes.' <<< "$plan"
 ! grep -qE '^(pct|pveam) ' "$CALLS" || exit 1
 if PROXMATE_CT_STORAGE=cold run_host --plan >/dev/null 2>&1; then exit 1; fi
 interactive '' <<< n >/dev/null
@@ -88,7 +91,8 @@ archive_sha=$(printf fixture | sha256sum | cut -d' ' -f1)
 export FIXTURE_REVISION=$(printf '%040d' 5)
 sed -e 's/^release_tag=source/release_tag=v1.2.3/' -e "s/^archive_sha=unpublished/archive_sha=$archive_sha/" \
     -e "s/^revision=unpublished/revision=$FIXTURE_REVISION/" "$source_script" > "$tmp/released.sh"
-bash "$tmp/released.sh" --plan | grep -q 'Create CT 321'
+plan=$(bash "$tmp/released.sh" --plan)
+grep -q 'Create CT 321' <<< "$plan"
 rm "$tmp/bin/docker"
 cat > "$tmp/bin/docker" <<'ENGINE'
 #!/usr/bin/env bash

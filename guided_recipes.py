@@ -10,7 +10,7 @@ import operations
 import linux_access
 import linux_install
 import ubuntu_build
-from guest_tasks import DOMAIN_CONTROLLER, public_params
+from guest_tasks import DOMAIN_CHANGES, DOMAIN_MEMBER, public_params
 
 
 def specification(plan, cfg, choices=None):
@@ -99,10 +99,11 @@ def from_job(payload):
 
 def description(recipe):
     settings = recipe['settings']
-    dc=next((s for s in settings.get('tasks',[]) if s['id']==DOMAIN_CONTROLLER),None)
+    domain=next((s for s in settings.get('tasks',[]) if s['id'] in DOMAIN_CHANGES),None)
     return dict(os=settings['os'], purpose=settings['purpose'], source_kind=settings['source_kind'],
                 **({'username':settings['username']} if 'username' in settings else {}),
-                **({'domain_name':dc['params']['domain_name']} if dc else {}),
+                **({'domain_name':domain['params']['domain_name']} if domain else {}),
+                **({'join_user':domain['params']['join_user']} if domain and domain['id']==DOMAIN_MEMBER else {}),
                 edition=recipe['edition'], password_login=recipe['password_login'],needs_key_source=recipe['needs_key_source'])
 
 
@@ -131,17 +132,18 @@ class GuidedRecipes:
         allowed = {'name', 'count', 'password', 'ubuntu_password', 'linux_password', 'generalized','build_credential_id'}
         tasks=copy.deepcopy(recipe['settings'].get('tasks',[]))
         for task in tasks:
-            if task['id']==DOMAIN_CONTROLLER:
-                allowed.update(('domain_name','dsrm_password'))
-                task['params'].update(domain_name=draft.get('domain_name',task['params']['domain_name']),
-                                      dsrm_password=draft.get('dsrm_password',''))
+            if task['id'] in DOMAIN_CHANGES:
+                prompt = 'join_password' if task['id'] == DOMAIN_MEMBER else 'dsrm_password'
+                allowed.update(('domain_name',prompt))
+                task['params']['domain_name'] = draft.get('domain_name',task['params']['domain_name'])
+                task['params'][prompt] = draft.get(prompt,'')
         if recipe['needs_key_source']:
             allowed.update(('github_username','ssh_public_key'))
             if not any(isinstance(draft.get(k),str) and draft[k].strip() for k in ('github_username','ssh_public_key')):
                 raise ValueError('Supply the GitHub username or workstation public key for this historical build.')
         if set(draft) - allowed - {'reuse'}:
             raise ValueError('Supply a new name, quantity and login for this saved build.')
-        settings = {**recipe['settings'], **{k:v for k,v in draft.items() if k in allowed-{'domain_name','dsrm_password'}}, 'tasks':tasks}
+        settings = {**recipe['settings'], **{k:v for k,v in draft.items() if k in allowed-{'domain_name','dsrm_password','join_password'}}, 'tasks':tasks}
         password = settings.get('password') if settings['os']=='windows' else linux_access.requested_password(settings,settings['os'])
         if recipe['password_login'] and not password and not (settings['os']=='windows' and settings.get('build_credential_id')):
             raise ValueError('Enter a fresh guest password for this build.')

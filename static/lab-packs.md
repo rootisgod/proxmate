@@ -65,11 +65,24 @@ scripts:
 - A password-typed built-in input uses `{prompt: input_name}`. The receiving operator supplies a fresh value for that machine during review. The machine login is collected separately. Use distinct prompt names when separate secrets are needed.
 - V1 admits up to 20 machines, 50 task selections per machine and 32 script files. ZIP and expanded payloads are bounded at 2 MiB, the manifest at 128 KiB, and individual script bodies at 100,000 characters. Repeated selections count towards an 8 MiB aggregate script budget. Machine keys use up to 15 letters, digits or hyphens and start with a letter. Destination names follow the guided planner's 12-character limit. Unknown versions, unexpected files, unsafe paths and dependency cycles fail validation.
 
+## Windows domain lab
+
+Choose **Windows domain lab** from **Create machine** or **Labs**. It creates two new Windows Server ISO definitions. The controller task `windows-domain-controller` version 1 promotes the first server, installs DNS, verifies the forest and directory shares and adds the desktop management consoles. Use Desktop Experience, a stable address, the built-in Administrator and a separate DSRM recovery password. The member waits for every controller step to succeed.
+
+- **Finish on the member** embeds the `example-win-join` task as a script file. It stages a desktop helper using its public `domain` input. The operator configures member DNS and runs the script as administrator after the builds finish. Extra member steps run before that manual join.
+- **Join automatically** selects `windows-domain-member` version 1. Its `with` mapping contains a `domain_name`, a short `join_user` such as `LabJoin`, and `join_password: {prompt: join_password}`. Supply an account with join rights and a fresh 12–128 character password during setup. The task checks domain discovery, refuses controllers or members of another domain, joins, restarts if needed and checks the secure channel before later steps. It leaves a member of the same domain joined and verifies it. A single VM cannot be both controller and member.
+
+By default existing DNS must resolve the domain. Pack inspection can return `machines[].dns_sources` for a new ISO member with a direct `after` dependency on a new ISO controller of the same domain. The receiving operator may set `bindings.<member>.dns_from` to one listed key for this deployment. Check the returned `machines[].plan.dns_from` before confirmation. This choice stays outside the ZIP and is recorded as `machines[].dns_from` on the deployment.
+
+For that choice, Proxmate checks both machine identities and matches the controller’s verified IPv4 address to its guest-agent report on a VM adapter, including on a reviewed task retry. The member checks the controller’s SRV record and requires a single active IPv4 adapter. It replaces that adapter’s IPv4 DNS and keeps the change even if a later step fails. Arrange a stable lease separately. Proxmate does not change the router or configure DHCP.
+
+Discover scripts and input contracts with `GET /api/manage/tasks`. The optional `editable_tasks[].example_id` identifies an exact starter source match for display. A receiving dashboard runs the embedded bytes, independently of its library. For a JSON example see [the agent guide](llms.txt). For operator steps see [Windows domain lab](/help#domain-lab).
+
 ## Review and execution
 
-1. On **Labs → Create lab**, define new machines or use an existing VM as a starting point. Assign each a key, an OS, an install source and its ordered library tasks. Set prerequisites using the other machine keys. Saving captures the chosen custom scripts and their inputs. Password-typed inputs become deployment prompts.
-2. **Save lab** stores the definition on this dashboard. A ZIP is only needed to transfer the definition, so you can go straight to setup or return later. Other ways to start include importing a hand-written ZIP or exporting one or more reviewed builds. Saved and imported packs share the same portable format and deployment workflow.
-3. Map the machines to the selected Proxmox server. Discover available node, storage, bridge and source options. Inspect Windows editions. Supply credentials, any required prompts and a fresh destination name where needed.
+1. On **Labs → Create lab**, define new machines or use an existing VM as a starting point. Assign each a key, an OS, an install source and its ordered library tasks. Set prerequisites under **Settings & order → Starts after**. Use **Scripts → Add script** to select and order tasks. Saving captures the chosen custom scripts and their inputs. Password-typed inputs become deployment prompts.
+2. **Save lab** stores the definition on this dashboard. **Save & set up** also opens local setup. Neither action creates guests. A ZIP is only needed for transfer. Other ways to start include importing a hand-written ZIP or exporting one or more reviewed builds. Saved and imported packs share the same portable format and deployment workflow.
+3. Map the machines to the selected Proxmox server. Discover available node, storage, bridge and source options. Inspect Windows editions. Matching ISO definitions can share a location, installer and edition in the dashboard. Each role still gets its own binding and separate login choice. Supply credentials, any required prompts and a fresh destination name where needed.
 4. Review the entire lab. Proxmate uses the guided planner for each machine and freezes the resulting plans. Confirm that review once to create a durable lab run. Repeating the confirmation returns the same run. A new deployment requires a new review.
 5. Follow the run and its individual build jobs in the dashboard. A failed or interrupted prerequisite blocks unstarted dependents. Inspect partial machines before deciding how to recover. V1 creates new guests and records the jobs that belong to each deployment. Updating, adopting or deleting existing machines is outside this format.
 
@@ -103,6 +116,24 @@ machines:
 The destination operator selects the running guest by node and VM ID. Review checks its identity and presents its login, target and tasks. A saved connection supplies the login. A missing connection requires a compatible credential. In-place work has its own confirmation at deployment. The task job follows the Operations execution path and rechecks the reviewed target before executing. A deployment records this machine as an existing target. A different environment must bind the role to its own VM.
 
 Saved builds made before portable snapshots were introduced can be exported from their original guided job if it retained the settings and scripts. Alternatively, open the saved build, review its current tasks, and export that review. To repeat a whole lab, open its saved import and review it with fresh destination names. Downloading a saved import returns the original ZIP, including comments in hand-written YAML.
+
+## Inspect a deployment
+
+Under **Labs → Deployments**, open **View deployment** for job progress and prerequisite failures. **Check machines** compares the deployment with the current Proxmox inventory. The historical creation record alone cannot identify the current occupant of a VM ID.
+
+Use `POST /api/simple/labs/runs/{id}/inspect` with the selected server header and `{}` for the same read-only preview. New machines require the original server, deployment job, build record, node, VM ID and a matching identity with a concrete UUID. Existing-machine roles also require the reviewed name and disk configuration. A console link rechecks the running guest before opening it. A saved login time only applies to a matching identity and credential revision.
+
+The cleanup preview lists stopped, matched new guests for manual review. It keeps existing guests, templates, unverified or busy machines, locked or protected guests and all credentials. No infrastructure changes are submitted. Checks remain local to the destination. They add no fields to either ZIP format and grant no approval to retry work or remove resources.
+
+## Start or shut down a deployment
+
+Open **Labs → Deployments → View deployment** and choose **Start lab…** or **Shut down lab…**. This is a separate review for a successful deployment that created at least one VM. It adds no settings to either pack version. Each version 2 existing-machine role is shown as untouched. Arrange any external prerequisites separately.
+
+With the selected server header, POST `{"operation":"start"}` or `{"operation":"shutdown"}` to `/api/simple/labs/runs/{id}/power/plan`. Startup uses the original dependency order and shutdown reverses that order. Confirm the intended deployment, server, names, nodes, VM IDs and actions. Already running or stopped machines that match the request are marked `unchanged`. A null review ID means nothing needs to change. A busy, moved, renamed, locked, protected, converted or unverifiable VM blocks the review.
+
+Within 30 minutes, send `plan_id` and `confirmed:true` to `POST /api/simple/labs/runs/{id}/power/run`. Repeating the confirmation returns the same job. The worker rechecks the creation records, live identities, names, attached disks and reviewed power states before making changes and checks each target again at its turn. It waits for each Proxmox task and resulting power state. Shutdown requests allow 120 seconds per VM with no forced stop. Scripts never rerun. Verify applications and service readiness separately.
+
+Poll the returned job URL and run **Check machines** again. A failure stops the sequence without undoing completed changes. An interrupted power operation never resumes automatically. Inspect the machines and obtain a fresh review to retry. Deployment progress continues to describe the original build and script jobs.
 
 ## Implementation and acceptance plan
 

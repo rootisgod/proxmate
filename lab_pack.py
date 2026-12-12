@@ -29,7 +29,7 @@ INPUT_REF = re.compile(r'{{\s*proxmate_inputs\.([a-z][a-z0-9_]{0,39})\s*}}')
 SECRET_FIELD = re.compile(r'password|passphrase|private_key|api_key|secret|credential|token', re.I)
 # A change to the meaning or inputs of a published reference needs a new version.
 PUBLISHED_V1 = frozenset({
-    'windows-domain-controller', 'install-chocolatey', 'chocolatey-package', 'windows-feature',
+    'windows-domain-controller', 'windows-domain-member', 'install-chocolatey', 'chocolatey-package', 'windows-feature',
     'enable-rdp', 'disable-firewall', 'enable-firewall', 'windows-manual-updates', 'windows-updates',
     'linux-package', 'linux-updates', 'linux-service', 'windows-service',
 })

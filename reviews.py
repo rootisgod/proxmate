@@ -16,9 +16,10 @@ class Reviews:
     def submit(self, server, plan, settings):
         ident = uuid.uuid4().hex
         request_id = diagnostics.trace.get()
-        owner = server.current()['id']
         now = time.monotonic()
-        with self.lock:
+        # Pin the same server as the entry owner before handing work to another thread.
+        with server.lock, self.lock:
+            owner = server.current()['id']
             self.entries = {k:v for k,v in self.entries.items() if v['state']=='checking' or v['expires']>now}
             if sum(v['state']=='checking' for v in self.entries.values())>=4:
                 raise ValueError('Other build reviews are running. Try again shortly.')
@@ -26,6 +27,7 @@ class Reviews:
                 del self.entries[next(k for k,v in self.entries.items() if v['state']!='checking')]
             entry = dict(state='checking',stage='inventory',owner=owner,request_id=request_id)
             self.entries[ident] = entry
+            server.pin()
 
         def progress(stage):
             with self.lock: entry['stage'] = stage
@@ -41,14 +43,12 @@ class Reviews:
                                'Build review failed while checking the server. Retry or check the container logs.')
             finally:
                 diagnostics.trace.reset(token)
-                with server.lock: server.machine_requests -= 1
+                server.unpin()
             with self.lock: entry.update(outcome,expires=time.monotonic()+1800)
 
-        # submit is called while the HTTP connection boundary holds server.lock.
-        server.machine_requests += 1
         try: self.pool.submit(work)
         except Exception:
-            server.machine_requests -= 1
+            server.unpin()
             with self.lock: del self.entries[ident]
             raise
         return dict(review_id=ident,request_id=request_id)

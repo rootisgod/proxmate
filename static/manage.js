@@ -29,9 +29,22 @@ function managementRender(){
   }
   const headings={groups:['VM groups','Save useful sets of machines. Every run reviews the exact targets.'],recipes:['Build recipes','Reuse a build configuration and an ordered set of follow-up tasks.'],schedules:['Scheduled maintenance','Explicitly enabled schedules. All times and maintenance windows are UTC. Missed runs are skipped.']};
   let html=title(...headings[view],mgButton(view==='recipes'?'Create in build wizard':view==='schedules'?'Schedule an operation':'Add group','new-'+view));
-  if(view==='groups')html+=table(['Group','Members','Actions'],mg.groups.map(g=>`<tr><td>${esc(g.name)}</td><td>${g.targets.map(t=>esc(t.node+':'+t.vmid)).join(', ')}</td><td>${mgButton('Apply operation','use-group',g.id)} ${mgButton('Edit','edit-groups',g.id)} ${mgButton('Delete','delete-groups',g.id)}</td></tr>`));
-  else if(view==='recipes')html+='<p>Build first, finish OS installation, configure the guest connection, then apply the saved tasks. Recipes never store a Windows setup password.</p>'+table(['Recipe','Build / tasks','Actions'],mg.recipes.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.config.profile||r.config.kind)}<small>${r.tasks.length} follow-up tasks</small></td><td>${mgButton('Build','build-recipe',r.id)} ${mgButton('Apply tasks','apply-recipe',r.id)} ${mgButton('Edit tasks','edit-recipes',r.id)} ${mgButton('Delete','delete-recipes',r.id)}</td></tr>`));
-  else if(view==='schedules')html+=table(['Schedule','When (UTC)','Latest result','Actions'],mg.schedules.map(s=>`<tr><td>${esc(s.name)}<small>${s.enabled?'Enabled':'Disabled'} / ${esc(s.summary.operation)} / ${s.summary.targets.length} VMs</small></td><td>Every ${s.interval_minutes} min<small>${s.window_start}:00 - ${s.window_end}:00<br>Next: ${new Date(s.next_run*1000).toISOString()}</small></td><td>${esc(s.last_status||s.last_report)}${s.last_job?`<small><button data-log="${esc(s.last_job)}">View run report</button></small>`:''}</td><td>${mgButton('Edit / enable','edit-schedules',s.id)} ${mgButton('Delete','delete-schedules',s.id)}</td></tr>`));
+  if(view==='groups')html+=recordTable(['Group','Members','Actions'],mg.groups.map(g=>[
+      `${esc(g.name)}`,
+      `${g.targets.map(t=>esc(t.node+':'+t.vmid)).join(', ')}`,
+      `${mgButton('Apply operation','use-group',g.id)} ${mgButton('Edit','edit-groups',g.id)} ${mgButton('Delete','delete-groups',g.id)}`
+    ]),'No VM groups yet. Add a group to manage several guests together.');
+  else if(view==='recipes')html+='<p>Build first, finish OS installation, configure the guest connection, then apply the saved tasks. Recipes never store a Windows setup password.</p>'+recordTable(['Recipe','Build / tasks','Actions'],mg.recipes.map(r=>[
+      `${esc(r.name)}`,
+      `${esc(r.config.profile||r.config.kind)}<small>${r.tasks.length} follow-up tasks</small>`,
+      `${mgButton('Build','build-recipe',r.id)} ${mgButton('Apply tasks','apply-recipe',r.id)} ${mgButton('Edit tasks','edit-recipes',r.id)} ${mgButton('Delete','delete-recipes',r.id)}`
+    ]),'No saved recipes. Create one in the build wizard.');
+  else if(view==='schedules')html+=recordTable(['Schedule','When (UTC)','Latest result','Actions'],mg.schedules.map(s=>[
+      `${esc(s.name)}<small>${s.enabled?'Enabled':'Disabled'} / ${esc(s.summary.operation)} / ${s.summary.targets.length} VMs</small>`,
+      `Every ${s.interval_minutes} min<small>${s.window_start}:00 - ${s.window_end}:00<br>Next: ${new Date(s.next_run*1000).toISOString()}</small>`,
+      `${esc(s.last_status||s.last_report)}${s.last_job?`<small><button data-log="${esc(s.last_job)}">View run report</button></small>`:''}`,
+      `${mgButton('Edit / enable','edit-schedules',s.id)} ${mgButton('Delete','delete-schedules',s.id)}`
+    ]),'No scheduled operations.');
   $('#content').innerHTML=html;return true;
 }
 
@@ -91,8 +104,12 @@ function renderCredentialWorkspace(){
   if(clear)clear.onclick=()=>{$('#credential-query').value='';$('#credential-platform').value='';renderCredentialWorkspace();$('#credential-query').focus()};
 }
 
-function mgDialog(heading,html,save,button='Save'){
+function mgDialog(heading,html,save,button='Save',back=null){
   $('#manage-title').textContent=heading;$('#manage-fields').innerHTML=html;$('#manage-error').textContent='';
+  $('#manage-fields').scrollTop=0;
+  const previous=$('#manage-back');
+  previous.hidden=!back;
+  previous.onclick=back?()=>{if(!$('#manage-submit').disabled)back()}:null;
   $('#manage-submit').textContent=button;setButtonBusy($('#manage-submit'),false);mgSave=save;
   if(!$('#manage-dialog').open)$('#manage-dialog').showModal();
 }
@@ -207,7 +224,10 @@ function applyOperation({operation='tasks',selected=[],groups=[],tasks=[]}={}){
     drawTasks();
   };$('#manage-fields [name=operation]').onchange=draw;draw();
 }
-function planHTML(p){return `<dl class="review-grid"><dt>Operation</dt><dd>${esc(p.operation)}</dd><dt>Snapshots before tasks</dt><dd>${p.snapshot_before?'Yes':'No'}</dd><dt>Settings</dt><dd>${esc(JSON.stringify(p.settings))}</dd></dl><h3>Exact targets (${p.targets.length})</h3><ul>${p.targets.map(t=>`<li>${esc(t.node)}:${t.vmid} / ${esc(t.name)}${t.guest_host?`<br>Guest: ${esc(t.guest_host)}:${t.port} / ${esc(t.platform)} / Credential: ${esc(t.credential_name)}${t.platform==='windows'?` / TLS verification: ${t.verify_tls?'on':'OFF'}`:''}`:''}</li>`).join('')}</ul>`+(p.tasks.length?'<h3>Task order</h3><ol>'+p.tasks.map(t=>`<li>${esc(t.name)} ${esc(JSON.stringify(t.params))}</li>`).join('')+'</ol>':'')+'<ul>'+p.notes.map(n=>`<li>${esc(n)}</li>`).join('')+'</ul>';}
+function planHTML(p){
+  if(p.operation==='backup')return backupDestinationSummary(p.settings)+'<h3>Exact targets ('+p.targets.length+')</h3>'+targetSummary(p.targets);
+  return `<dl class="review-grid"><dt>Operation</dt><dd>${esc(p.operation)}</dd><dt>Snapshots before tasks</dt><dd>${p.snapshot_before?'Yes':'No'}</dd><dt>Settings</dt><dd>${esc(JSON.stringify(p.settings))}</dd></dl><h3>Exact targets (${p.targets.length})</h3><ul>${p.targets.map(t=>`<li>${esc(t.node)}:${t.vmid} / ${esc(t.name)}${t.guest_host?`<br>Guest: ${esc(t.guest_host)}:${t.port} / ${esc(t.platform)} / Credential: ${esc(t.credential_name)}${t.platform==='windows'?` / TLS verification: ${t.verify_tls?'on':'OFF'}`:''}`:''}</li>`).join('')}</ul>`+(p.tasks.length?'<h3>Task order</h3><ol>'+p.tasks.map(t=>`<li>${esc(t.name)} ${esc(JSON.stringify(t.params))}</li>`).join('')+'</ol>':'')+'<ul>'+p.notes.map(n=>`<li>${esc(n)}</li>`).join('')+'</ul>';
+}
 function reviewOperation(){
   const p=mgPlan;
   mgDialog('2. Review this operation',planHTML(p)+wc('confirmed','I confirm this operation on exactly these VMs.')+(p.dangerous?wc('risk_confirmed','I understand the destructive effects / have reviewed and trust these scripts.'):'')+(['tasks','backup','shutdown','start','readiness'].includes(p.operation)?'<p>'+mgButton('Save as schedule instead','schedule-plan')+'</p>':''),async d=>{
@@ -253,7 +273,7 @@ document.addEventListener('click',async e=>{
 $('#manage-close').onclick=()=>$('#manage-dialog').close();
 $('#manage-dialog').addEventListener('close',event=>{
   if(event.currentTarget.open)return;
-  $('#manage-fields').replaceChildren();mgSave=null;mgSelectedTasks=[];mgPlan=null;
+  $('#manage-fields').replaceChildren();$('#manage-back').onclick=null;mgSave=null;mgSelectedTasks=[];mgPlan=null;
 });
 $('#manage-form').onsubmit=async e=>{
   e.preventDefault();const button=$('#manage-submit');

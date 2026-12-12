@@ -244,13 +244,12 @@ def register(app, manager, lifecycle):
             current_login=build_login(manager,target,identity,existing,'windows')
             suggested=current_login or (None if existing.get('machine_identity') else suggested)
         credential=manager.find('credentials',existing.get('credential_id')) or {}
-        verified=(identity and existing.get('machine_identity')==identity and
-                  credential.get('updated')==existing.get('credential_revision'))
+        verified_at=management.verified_login_time(existing,identity,credential.get('updated'))
         return jsonify(**target, identity=identity,name=resource.get('name') or config.get('name'),
             status=resource.get('status'),cores=resource.get('maxcpu'),memory=resource.get('maxmem'),**discovery,
             connection={k:existing[k] for k in ('platform','host','port','credential_id','updated') if k in existing},
             suggested_credential_id=suggested,
-            verified_at=existing.get('verified_at') if verified else None,
+            verified_at=verified_at,
             logins=[{k:c[k] for k in ('id','name','platform')} for c in manager.all('credentials')],
             jobs=scoped_jobs(manager,target))
 

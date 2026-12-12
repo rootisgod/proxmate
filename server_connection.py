@@ -47,6 +47,15 @@ class ServerConnection:
         if not config.get('connected'): raise ValueError('Connect a Proxmox server from the Server page first')
         return config
 
+    def pin(self):
+        """Exclude replacement or restore while a request continues outside the queue lock."""
+        with self.lock:
+            self.machine_requests += 1
+
+    def unpin(self):
+        with self.lock:
+            self.machine_requests -= 1
+
     @staticmethod
     def validate(data, old=None):
         if not isinstance(data,dict): raise ValueError('Supply a JSON object')

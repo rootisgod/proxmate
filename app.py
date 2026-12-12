@@ -10,18 +10,21 @@ import sqlite3
 import threading
 import time
 import uuid
+from contextlib import closing, contextmanager
 from datetime import timedelta
 from pathlib import Path
 
+import activity
+import backup_coverage
 import diagnostics
 import dashboard_backup
 import job_queue
+import lab_power
 import windows_artifacts
 import winrm_setup
 from provisioning import answer_recorder
 import debian_build
 import rocky_build
-import linux_install
 import ubuntu_build
 from lifecycle import BootstrapPending, WaitForGuest
 from flask import Flask, Response, jsonify, request, session, send_from_directory, render_template, g
@@ -71,10 +74,13 @@ app.config.update(MAX_CONTENT_LENGTH=200000, SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SECURE=os.getenv('COOKIE_SECURE', 'false') == 'true')
 
 
+@contextmanager
 def db():
-    con = sqlite3.connect(DATA / 'jobs.sqlite', timeout=15)
-    con.row_factory = sqlite3.Row
-    return con
+    # SQLite's transaction context commits or rolls back, but leaves the handle open.
+    with closing(sqlite3.connect(DATA / 'jobs.sqlite', timeout=15)) as con:
+        con.row_factory = sqlite3.Row
+        with con:
+            yield con
 
 
 with db() as con:
@@ -168,6 +174,13 @@ def index():
 def health(): return jsonify(status='ok')
 
 
+def json_object():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        raise ValueError('Supply a JSON object')
+    return data
+
+
 @app.post('/api/login')
 def login():
     ip = request.remote_addr
@@ -176,7 +189,7 @@ def login():
         login_attempts[ip] = recent
         if len(recent) >= 10: return jsonify(error='Too many attempts. Retry in five minutes.'), 429
         recent.append(time.time())
-    password = request.get_json().get('password', '')
+    password = json_object().get('password', '')
     expected = admin_password()
     if not isinstance(password, str) or not hmac.compare_digest(password.encode(), expected.encode()):
         return jsonify(error='Incorrect password'), 401
@@ -228,36 +241,18 @@ def job_view(row, detail_db=None):
             if result['status'] in ('failed','interrupted'):
                 remaining=manager.progress.report(detail_db,result['id'],selected['id'])
                 if remaining: result['task_recovery']=dict(server_id=selected['id'],targets=remaining)
-    result['target'] = {k: payload[k] for k in ('node', 'vmid', 'source', 'name', 'filename') if k in payload}
-    if payload['action']=='simple': result['server_id']=payload.get('server_id')
-    if payload['action'] in ('manage','lifecycle','simple'):
-        plan=payload.get('plan',{})
-        result['operation']=plan.get('operation',payload['action'])
-        target=plan.get('config',plan)
-        if payload['action']=='simple' and target.get('kind')=='windows' and 'build_credential_revision' in plan:
-            result['reusable_answer_only']=True
-        result['target']={k:target[k] for k in ('node','vmid','name','label','archive') if k in target}
-        if payload['action']=='simple' and target.get('kind')=='ubuntu-iso':
-            result['has_autoinstall']=True
-        if payload['action']=='simple' and target.get('kind')=='debian-iso':
-            result['has_preseed']=True
-        if payload['action']=='simple' and target.get('kind')=='rocky-iso':
-            result['has_kickstart']=True
-        if payload['action']=='simple' and result['status']=='succeeded' and plan.get('purpose')=='vm':
-            if target.get('kind') in ('linux-cloud', *linux_install.ISO_KINDS, *linux_install.CLONE_KINDS): result['remote_kind']='ssh'
-            elif target.get('windows',{}).get('rdp') or any(t.get('item',{}).get('id')=='enable-rdp' for t in plan.get('tasks',[])):
-                result['remote_kind']='rdp'
-        if detail_db is not None and payload['action']=='manage' and result['status']=='failed':
-            targets = connection_recovery_targets(plan, result['log'])
-            if targets:
-                # Read the server ID and archive boundary in one snapshot for historical jobs.
-                selected = detail_db.execute(
-                    'SELECT value FROM server_connection WHERE id=1 AND NOT EXISTS '
-                    '(SELECT 1 FROM server_archives WHERE created >= ?)', (result['created'],)
-                ).fetchone()
-                config = decode_payload(selected['value']) if selected else {}
-                if config.get('connected'):
-                    result['connection_recovery'] = dict(server_id=config['id'], targets=targets)
+    result.update(activity.public_fields(payload, result['status']))
+    if detail_db is not None and payload['action']=='manage' and result['status']=='failed':
+        targets = connection_recovery_targets(payload['plan'], result['log'])
+        if targets:
+            # Read the server ID and archive boundary in one snapshot for historical jobs.
+            selected = detail_db.execute(
+                'SELECT value FROM server_connection WHERE id=1 AND NOT EXISTS '
+                '(SELECT 1 FROM server_archives WHERE created >= ?)', (result['created'],)
+            ).fetchone()
+            config = decode_payload(selected['value']) if selected else {}
+            if config.get('connected'):
+                result['connection_recovery'] = dict(server_id=config['id'], targets=targets)
     return result
 
 
@@ -282,7 +277,8 @@ def build_console(job_id):
     build=manager.find('builds',job_id)
     if payload.get('action')!='simple' or payload.get('server_id')!=selected['id'] or not build:
         return jsonify(error='No recorded machine on this server for this build'),404
-    verify_identity(operations.Proxmox(),build,build['machine_identity'])
+    with operations.proxmox_session() as client:
+        verify_identity(client,build,build['machine_identity'])
     query=urlencode(dict(console='kvm',novnc=1,node=build['node'],vmid=build['vmid']))
     return redirect(selected['url'].rstrip('/')+'/?'+query)
 
@@ -414,6 +410,8 @@ def run_next_job():
         if wait:
             if not resume_guest(row,wait,payload,log): return True
         elif payload['action']=='winrm-setup': winrm_setup.execute(manager,payload,log)
+        elif payload['action']=='lab-power':
+            lab_power.execute(manager, labs.deployment(payload['lab_run_id']), payload['plan'], log)
         elif payload['action']=='manage':
             manager.execute(payload['plan'],log,row['id'])
             if payload['plan']['operation']=='tasks': lifecycle.record_tasks(payload['plan'],row['id'])
@@ -507,6 +505,8 @@ def help_page():
 
 from management import connection_recovery_targets, register
 manager = register(app, db, encode_payload, decode_payload)
+activity.register(app, manager)
+backup_coverage.register(app)
 from lifecycle import register as register_lifecycle
 lifecycle = register_lifecycle(app,manager)
 from simple_flow import register as register_simple
@@ -516,7 +516,7 @@ from lab_runs import register as register_lab_runs
 from lab_sources import register as register_lab_sources
 from media_library import register as register_media_library
 register_lab_exchange(app,manager)
-register_lab_runs(app,manager,simple)
+labs = register_lab_runs(app,manager,simple)
 register_lab_sources(app,manager,lifecycle)
 register_media_library(app)
 
@@ -529,6 +529,14 @@ from machine import register as register_machine
 register_machine(app,manager,lifecycle)
 winrm_setup.register(app,manager,lifecycle)
 
+# A pin keeps the selected server stable during slow I/O without holding up worker claims.
+PINNED_REQUESTS = {
+    'state', 'resources', 'build_console', 'machine_details', 'machine_connect', 'machine_backup', 'backup_inventory',
+    'machine_remote_access', 'discover_drive_letters', 'winrm_review', 'editions', 'options',
+    'guest_recovery_plan', 'lab_plan', 'lab_inspect', 'lab_power_plan', 'lab_import', 'lab_export', 'lab_create_pack',
+    'lab_machine_source', 'media_inventory', 'media_verify',
+}
+
 
 @app.before_request
 def connection_boundary():
@@ -536,7 +544,9 @@ def connection_boundary():
         return
     # These authenticated local reads are valid across server replacements.
     # Host-bound plans, inventory and writes still serialize with connection changes.
-    if request.endpoint in ('job_answer','job_autoinstall','check_guest_script','lab_example','backup_export','backup_restore') or request.method in ('GET', 'HEAD') and request.endpoint in ('jobs', 'job', 'server_settings', 'current_session'):
+    if request.endpoint in ('job_answer','job_autoinstall','check_guest_script','lab_example','backup_export','backup_restore'):
+        return
+    if request.method in ('GET', 'HEAD') and request.endpoint in ('jobs', 'job', 'activity_history', 'server_settings', 'current_session'):
         return
     started=time.monotonic()
     server.lock.acquire()
@@ -552,13 +562,21 @@ def connection_boundary():
         if request.headers.get('X-Proxmate-Server') != config['id']:
             return jsonify(error='Server selection changed. Reload and review the operation for the current server'),409
 
-    # A guided login may take a transport timeout. Keep the selected server pinned
-    # while allowing unrelated inventory, job and record requests to proceed.
-    if request.endpoint in ('machine_details','machine_connect','machine_backup','machine_remote_access','discover_drive_letters','winrm_review','editions','options','guest_recovery_plan','lab_plan','lab_import','lab_export','lab_create_pack','lab_machine_source','media_inventory','media_verify') or (request.endpoint=='simple_plan' and request.headers.get('Prefer')!='respond-async'):
-        server.machine_requests += 1
+    # Background reviews acquire their own pin in Reviews.submit before the request returns.
+    if request.endpoint in PINNED_REQUESTS or (request.endpoint=='simple_plan' and request.headers.get('Prefer')!='respond-async'):
+        server.pin()
         g.machine_request = True
         g.connection_locked = False
         server.lock.release()
+
+
+@app.before_request
+def validate_post_body():
+    # Enforce the documented shape after authentication and server selection.
+    # Flask caches the parsed object. Login validates after applying its attempt limit.
+    if (request.method == 'POST' and request.endpoint and request.path.startswith('/api/')
+            and request.endpoint not in ('login', 'logout', 'delete_record', 'guided_recipe_delete')):
+        json_object()
 
 
 @app.teardown_request
@@ -567,7 +585,7 @@ def release_connection_boundary(exc):
         diagnostics.trace.reset(g.trace_token)
         g.trace_token=None
     if getattr(g,'machine_request',False):
-        with server.lock: server.machine_requests -= 1
+        server.unpin()
         g.machine_request = False
     if getattr(g,'connection_locked',False):
         g.connection_locked = False

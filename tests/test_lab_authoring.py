@@ -44,13 +44,12 @@ def test_help_domain_lab_can_be_saved_exported_and_reviewed_without_running(simp
     app, client, headers, _ = simple_lab
     guide = app.app.test_client().get('/help')
     assert guide.status_code == 200 and guide.mimetype == 'text/html'
-    body = html.unescape(re.search(r'<code id="member-join-example">(.*?)</code>', guide.text, re.S)[1])
+    body = html.unescape(re.search(r'<code id="member-join-example">(.*?)</code>', guide.text, re.S)[1]).replace('\r\n', '\n')
     domain = 'lab.example.test'
-    script = post(client, headers, '/api/manage/tasks', {
-        'name': 'Prepare member domain join', 'platform': 'windows', 'kind': 'ansible', 'body': body,
-        'parameters': {'domain': 'Forest DNS name'}, 'defaults': {'domain': domain},
-    }).json
-    source = {'kind': 'iso', 'edition': 'Standard (Desktop Experience)'}
+    script = next(t for t in client.get('/api/manage/tasks', headers=headers).json if t['id'] == 'example-win-join')
+    assert script['body'] == body and script['defaults'] == {'domain': domain}
+    assert 'Finish on the member' in guide.text and 'Join automatically' in guide.text
+    source = {'kind': 'iso'}
     saved = post(client, headers, PACKS, {'name': 'Windows domain lab', 'machines': [
         {'key': 'dc01', 'os': 'windows', 'source': source, 'tasks': [
             {'id': 'windows-domain-controller', 'params': {'domain_name': domain}}]},
@@ -62,6 +61,8 @@ def test_help_domain_lab_can_be_saved_exported_and_reviewed_without_running(simp
     assert lab_pack.ordered_vms(manifest) == ['dc01', 'member01']
     assert manifest['machines']['dc01']['tasks'][0]['with']['dsrm_password'] == {'prompt': 'dsrm_password'}
     assert files[manifest['machines']['member01']['tasks'][0]['file']] == body
+    assert saved['machines'][1]['editable_tasks'][0]['example_id'] == script['id']
+    assert not app.manager.all('tasks')
     review = post(client, headers, LABS + '/plan', {
         'pack_id': saved['id'],
         'bindings': {key: {'name': key, 'source': 'local:iso/server.iso', 'edition': 7,

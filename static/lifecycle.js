@@ -34,16 +34,38 @@ function lifecycleRender(){
   let html='';
   if(view==='versions'){
     html=title('Template versions','Build, test, then promote. Previous versions stay available.',lcButton('New template family','family'));
-    html+='<div class="cards task-cards">'+lcData.families.map(f=>{const preferred=lcData.versions.find(v=>v.id===f.preferred_id);return `<article class="card"><h3>${esc(f.name)}</h3><p>Preferred: ${esc(preferred?.label||'None yet')}</p><div class="row-actions">${lcButton('Build from recipe','build',f.id)}${lcButton('Register version','register',f.id)}${preferred?lcButton('Clone preferred','clone',preferred.id):''}</div></article>`}).join('')+'</div>';
-    html+=table(['Version','Template','Test evidence','Actions'],lcData.versions.map(v=>`<tr><td><strong>${esc(lcData.families.find(f=>f.id===v.family_id)?.name)} / ${esc(v.label)}</strong><small>${lcData.families.some(f=>f.preferred_id===v.id)?'Preferred':'Retained'}</small></td><td>${esc(v.node)}:${v.vmid}</td><td>${v.test?.passed?'Isolated boot verified':'Not tested'}${v.test?`<small>Test VM ${v.test.vmid}</small>`:''}</td><td>${lcButton('Provenance','provenance',v.id)} ${lcButton('Test clone','test',v.id)} ${lcButton('Promote','promote',v.id)}</td></tr>`));
-    html+='<h2>Recent build candidates</h2>'+table(['Build','Recipe / source','Next step'],lcData.builds.slice().sort((a,b)=>b.created-a.created).slice(0,20).map(b=>`<tr><td>${esc(b.node)}:${b.vmid}<small>${esc(b.config?.name)}</small></td><td>${esc(b.recipe_name||b.config?.profile||b.config?.iso||b.config?.filename||'Wizard')}<small>${b.tasks.length} recorded task runs</small></td><td>Finish installation and tasks; generalize and shut down.${b.family_id?lcButton('Register prepared version','candidate',b.id):''}</td></tr>`));
+    html+='<div class="cards task-cards">'+lcData.families.map(f=>{const preferred=lcData.versions.find(v=>v.id===f.preferred_id);return `<article class="card"><h2>${esc(f.name)}</h2><p>Preferred: ${esc(preferred?.label||'None yet')}</p><div class="row-actions">${lcButton('Build from recipe','build',f.id)}${lcButton('Register version','register',f.id)}${preferred?lcButton('Clone preferred','clone',preferred.id):''}</div></article>`}).join('')+'</div>';
+    html+=recordTable(['Version','Template','Test evidence','Actions'],lcData.versions.map(v=>[
+      `<strong>${esc(lcData.families.find(f=>f.id===v.family_id)?.name)} / ${esc(v.label)}</strong><small>${lcData.families.some(f=>f.preferred_id===v.id)?'Preferred':'Retained'}</small>`,
+      `${esc(v.node)}:${v.vmid}`,
+      `${v.test?.passed?'Isolated boot verified':'Not tested'}${v.test?`<small>Test VM ${v.test.vmid}</small>`:''}`,
+      `${lcButton('Provenance','provenance',v.id)} ${lcButton('Test clone','test',v.id)} ${lcButton('Promote','promote',v.id)}`
+    ]),'No template versions registered.');
+    html+='<h2>Recent build candidates</h2>'+recordTable(['Build','Recipe / source','Next step'],lcData.builds.slice().sort((a,b)=>b.created-a.created).slice(0,20).map(b=>[
+      `${esc(b.node)}:${b.vmid}<small>${esc(b.config?.name)}</small>`,
+      `${esc(b.recipe_name||b.config?.profile||b.config?.iso||b.config?.filename||'Wizard')}<small>${b.tasks.length} recorded task runs</small>`,
+      `Finish installation and tasks, then generalize and shut down.${b.family_id?lcButton('Register prepared version','candidate',b.id):''}`
+    ]),'No recent builds to register.');
   }else{
     html=title('Backup recovery','Restore into a fresh VM ID. Test copies stay disconnected and are retained.',lcButton('Review retention','retention'));
     const archives=lcArchives();
-    html+=table(['Archive','Node / size','Action'],archives.map((a,i)=>`<tr><td>${esc(a.volid)}<small>${a.protected?'Protected':''}</small></td><td>${esc(a.node)}<small>${(a.size/1073741824).toFixed(2)} GB</small></td><td>${lcButton('Restore / test','restore',i)}</td></tr>`));
+    html+=recordTable(['Archive','Node / size','Action'],archives.map((a,i)=>[
+      `${esc(a.volid)}<small>${a.protected?'Protected':''}</small>`,
+      `${esc(a.node)}<small>${(a.size/1073741824).toFixed(2)} GB</small>`,
+      `${lcButton('Restore / test','restore',i)}`
+    ]),'No backup archives available to restore.');
     html+='<div class="toolbar"><h2>Backup policies</h2>'+lcButton('Scheduled restore check','new-check')+lcButton('Retention policy','new-retention')+'</div><p>Policies start disabled. Restore checks use new IDs from a reserved range and retain test VMs. Retention defaults to reporting candidates without deleting them.</p>';
-    html+=table(['Policy','Scope / schedule','Latest result','Action'],lcData.policies.map(p=>`<tr><td>${esc(p.name)}<small>${esc(p.mode)} / ${p.enabled?'Enabled':'Disabled'}</small></td><td>${esc(p.node)} / source VM ${p.source_vmid}<small>Every ${p.interval_minutes} min; UTC ${p.window_start}:00-${p.window_end}:00<br>Next ${new Date(p.next_run*1000).toISOString()}</small></td><td>${esc(p.last_status||p.last_report)}${p.last_job?`<small><button data-log="${esc(p.last_job)}">Report</button></small>`:''}</td><td>${lcButton('Edit / disable','policy',p.id)}</td></tr>`));
-    html+='<h2>Successful recovery checks</h2>'+table(['Destination','Check','Job'],lcData.reports.slice().reverse().map(r=>`<tr><td>${esc(r.node)}:${r.vmid}</td><td>${r.boot_verified?'Restore/clone + guest-agent boot verified':'Restore/clone only; not boot tested'}</td><td><button data-log="${esc(r.id)}">View report</button></td></tr>`));
+    html+=recordTable(['Policy','Scope / schedule','Latest result','Action'],lcData.policies.map(p=>[
+      `${esc(p.name)}<small>${esc(p.mode)} / ${p.enabled?'Enabled':'Disabled'}</small>`,
+      `${esc(p.node)} / source VM ${p.source_vmid}<small>Every ${p.interval_minutes} min; UTC ${p.window_start}:00-${p.window_end}:00<br>Next ${new Date(p.next_run*1000).toISOString()}</small>`,
+      `${esc(p.last_status||p.last_report)}${p.last_job?`<small><button data-log="${esc(p.last_job)}">Report</button></small>`:''}`,
+      `${lcButton('Edit / disable','policy',p.id)}`
+    ]),'No backup policies configured.');
+    html+='<h2>Successful recovery checks</h2>'+recordTable(['Destination','Check','Job'],lcData.reports.slice().reverse().map(r=>[
+      `${esc(r.node)}:${r.vmid}`,
+      `${r.boot_verified?'Restore/clone + guest-agent boot verified':'Restore/clone only; not boot tested'}`,
+      `<button data-log="${esc(r.id)}">View report</button>`
+    ]),'No successful recovery checks yet.');
   }
   $('#content').innerHTML=html;return true;
 }

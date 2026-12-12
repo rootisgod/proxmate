@@ -77,6 +77,9 @@ def test_full_recovery_on_new_keys_with_disabled_automation(service,tmp_path,mon
         historical=app.decode_payload(con.execute('SELECT value FROM server_archives').fetchone()[0])
         assert app.decode_payload(historical['records'][0]['value'])['name']=='Former group'
     assert target.get('/api/jobs',headers={'Authorization':'Bearer '+old_token}).status_code==401
+    history = target.get('/api/activity',headers=headers).json
+    assert history['counts'] == dict(all=1, active=0, attention=1)
+    assert history['jobs'][0]['status']=='interrupted' and history['jobs'][0]['target']=={'vmid':101}
     assert app.run_next_job() is False
 
 

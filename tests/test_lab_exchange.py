@@ -121,7 +121,17 @@ def test_published_pack_specification_matches_codec_and_routes(simple_lab):
     mixed = yaml.safe_load(existing_text)
     assert lab_pack.read_pack(lab_pack.write_pack(mixed, {})) == (mixed, {})
     assert lab_pack.ordered_vms(mixed) == ['tools01', 'tools-admin']
-    docs = client.get('/api/openapi.json', headers=headers).json
+    def unique_fields(pairs):
+        obj = dict(pairs)
+        assert len(obj) == len(pairs), 'Duplicate field in the API specification'
+        return obj
+
+    docs = json.loads(client.get('/api/openapi.json', headers=headers).data, object_pairs_hook=unique_fields)
+    for path, required in [('import', 'manifest'), ('runs/{id}/inspect', 'checked_at'),
+                           ('runs/{id}/power/plan', 'operation')]:
+        post = docs['paths']['/api/simple/labs/'+path]['post']
+        schema = post['responses']['200']['content']['application/json']['schema']['$ref'].split('/')[-1]
+        assert required in docs['components']['schemas'][schema]['required']
     actual = {str(rule).replace('<ident>', '{id}') for rule in app.app.url_map.iter_rules()
               if str(rule).startswith('/api/simple/labs/')}
     assert actual == {route for route in docs['paths'] if route.startswith('/api/simple/labs/')}

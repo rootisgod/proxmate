@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -150,3 +151,62 @@ def test_changes_wait_for_request_lock(service,monkeypatch):
         assert not completed.wait(.05)
     thread.join(2)
     assert completed.is_set()
+
+
+@pytest.mark.parametrize('path', ['/api/state', '/api/simple/resources','/api/simple/backup-coverage'])
+@pytest.mark.parametrize('fails', [False, True])
+def test_slow_inventory_allows_worker_progress_but_pins_server_and_closes_session(service, monkeypatch, path, fails):
+    app, client = service
+    entered, release, closed = threading.Event(), threading.Event(), threading.Event()
+
+    class SlowReader:
+        session = SimpleNamespace(close=closed.set)
+
+        def call(self, method, resource):
+            assert method == 'GET'
+            return {'nodes':[], 'cluster/nextid':301}[resource]
+
+        def resources(self):
+            entered.set()
+            assert release.wait(5)
+            if fails:
+                raise RuntimeError('Inventory not available')
+            return [{'node':'lab','type':'node','status':'online'}]
+
+    monkeypatch.setattr(operations,'Proxmox',SlowReader)
+    monkeypatch.setattr(operations,'local_iso_inventory',lambda:[])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        http = app.app.test_client()
+        if path.endswith('backup-coverage'):
+            response = pool.submit(http.post, path, headers=auth(app), json={})
+        else:
+            response = pool.submit(http.get, path, headers=auth(app))
+        try:
+            assert entered.wait(2)
+            assert app.server.lock.acquire(timeout=1)
+            try:
+                assert app.server.machine_requests == 1
+                assert not app.run_next_job()
+            finally:
+                app.server.lock.release()
+            changed = client.post('/api/server/disconnect',json={'expected_id':app.server.current()['id']},headers=auth(app))
+            assert changed.status_code == 400 and 'current machine request' in changed.json['error']
+            assert client.get('/api/activity',headers=auth(app)).status_code == 200
+        finally:
+            release.set()
+        assert response.result().status_code == (502 if fails else 200)
+    assert closed.is_set() and app.server.machine_requests == 0
+
+
+def test_background_submission_failure_releases_request_pin(service, monkeypatch):
+    app, client = service
+
+    def unavailable(*args, **kwargs):
+        assert app.server.machine_requests == 1
+        raise RuntimeError('Pool unavailable')
+
+    monkeypatch.setattr(ThreadPoolExecutor,'submit',unavailable)
+    result = client.post('/api/simple/plan', headers=auth(app,Prefer='respond-async'), json={'name':'test'})
+    assert result.status_code == 502 and not app.server.machine_requests
+    assert client.get('/api/jobs',headers=auth(app)).json == []
+    assert client.post('/api/server/disconnect',json={'expected_id':app.server.current()['id']},headers=auth(app)).status_code == 200

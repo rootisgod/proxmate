@@ -36,7 +36,7 @@ def job_config(payload):
 def target_ids(payload):
     # Only the fields used by this executor establish its scope.
     action=payload['action']
-    if action=='manage':
+    if action in ('manage','lab-power'):
         values=[t['vmid'] for t in payload['plan']['targets']]
     elif action=='lifecycle':
         plan=payload['plan']
@@ -48,6 +48,17 @@ def target_ids(payload):
     else:
         return set()
     return {int(v) for v in values if str(v).isdigit()}
+
+
+def busy_ids(con, decode, scope):
+    """Unknown job scope must block all requested machines. Caller owns the transaction."""
+    busy = set()
+    for row in con.execute("SELECT payload FROM jobs WHERE status IN ('queued','running','waiting')"):
+        targets = target_ids(decode(row['payload']))
+        if not targets:
+            return scope
+        busy.update(scope & targets)
+    return busy
 
 
 def claim(con, decode, now, prefer_probe):

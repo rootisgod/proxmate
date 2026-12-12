@@ -2,7 +2,7 @@
 async function openLabDesigner(packId = null, initialScriptId = null, recipeId = null) {
   if (typeof packId !== 'string') packId = null;
   const heading = packId ? 'Edit lab copy' : 'Create lab';
-  const loading = labStep(heading, '<p>Loading roles and scripts…</p>', 'Retry', '', () => openLabDesigner(packId,initialScriptId,recipeId));
+  const loading = labStep(heading, '<p>Loading machines and scripts…</p>', 'Retry', '', () => openLabDesigner(packId,initialScriptId,recipeId));
   setButtonBusy($('#lab-next'),true);
   try {
     const [catalog,options,recipes,pack,recipe] = await Promise.all([
@@ -13,7 +13,7 @@ async function openLabDesigner(packId = null, initialScriptId = null, recipeId =
     if (pack && pack.machines.some(m => (m.editable_tasks || []).length !== (m.tasks || []).length)) {
       throw Error('The step definitions for this pack could not be loaded. Reopen it before editing.');
     }
-    if (labActive(loading)) designLab(catalog,options,recipes,pack,initialScriptId,recipe);
+    if (labActive(loading)) designLab(catalog,options,recipes,{pack,initialScriptId,recipe});
   } catch (error) {
     if (labActive(loading)) {
       $('#lab-error').textContent = error.message;
@@ -22,33 +22,44 @@ async function openLabDesigner(packId = null, initialScriptId = null, recipeId =
   }
 }
 
-function designLab(catalog, options, recipes, pack, initialScriptId, recipe) {
+function labDesignStep(title, html, saveLabel, readDraft, validate) {
+  const fields = labStep(title,html,saveLabel,'Saving lab…',async (area,button) => {
+    const saved = await api('simple/labs/packs',readDraft(area));
+    if (!labActive(area)) return;
+    loadLabList('packs');
+    if (button === $('#lab-setup')) return openSavedPack(saved.id,saved);
+    labStep('Lab saved','<p><strong>' + esc(saved.name) + '</strong> is in Labs → Saved packs. You can choose a destination now or come back later.</p>' +
+      '<p><a href="/api/simple/labs/packs/' + encodeURIComponent(saved.id) + '/export" download>Download ZIP</a></p>',
+      'Set up lab','',() => openSavedPack(saved.id,saved));
+  },validate);
+  labStage(1);
+  return fields;
+}
+
+function designLab(catalog, options, recipes, {pack, initialScriptId, recipe, starter}) {
   const machines = [], guests = (state?.resources || []).filter(g => g.type === 'qemu');
   let sequence = 0, active = null, copying = false;
-  const name = pack ? pack.name.slice(0,93) + ' (copy)' : '';
-  const fields = labStep(pack ? 'Edit lab copy' : 'Create lab',
+  const name = pack ? pack.name.slice(0,93) + ' (copy)' : starter?.name || '';
+  const fields = labDesignStep(pack ? 'Edit lab copy' : 'Create lab',
     '<div class="lab-designer"><div class="design-name">' +
     wf('lab_name','Lab name',name,'text','required maxlength="100" placeholder="Development lab"') + '</div>' +
-    '<div class="design-layout"><div class="design-outline"><div class="design-outline-head"><h3>Roles</h3>' +
-    '<button type="button" id="design-add-role" aria-label="Add a role"><span class="bi bi-plus-lg" aria-hidden="true"></span> Add role</button></div>' +
+    '<div class="design-layout"><div class="design-outline"><div class="design-outline-head"><h3>Machines</h3>' +
+    '<button type="button" id="design-add-role" aria-label="Add a machine"><span class="bi bi-plus-lg" aria-hidden="true"></span> Add</button></div>' +
     '<div id="design-roles"></div></div><div class="design-detail"><div id="design-add-panel"></div><div id="design-machines"></div></div></div></div>',
-    pack ? 'Save copy' : 'Save lab','Saving lab pack…',async area => {
-      const definitions = machines.map(m => ({...m.definition(),after:machines.filter(other => m.after.has(other.uid)).map(other => other.key.value)}));
-      const saved = await api('simple/labs/packs',{name:area.querySelector('[name=lab_name]').value.trim(),machines:definitions});
-      if (!labActive(area)) return;
-      loadLabList('packs');
-      labStep('Lab saved','<p><strong>' + esc(saved.name) + '</strong> is in Saved packs. Set up the lab when you are ready to choose its destination.</p>' +
-        '<p><a href="/api/simple/labs/packs/' + encodeURIComponent(saved.id) + '/export" download>Download ZIP</a></p>',
-        'Set up lab','',() => openSavedPack(saved.id));
-    }, area => {
+    pack ? 'Save copy' : 'Save lab',area => ({
+      name:area.querySelector('[name=lab_name]').value.trim(),
+      machines:machines.map(m => ({...m.definition(),after:machines.filter(other => m.after.has(other.uid)).map(other => other.key.value)}))
+    }), area => {
       const field = area.querySelector('[name=lab_name]');
       if (!field.reportValidity()) return false;
       if (copying || !machines.length) {
-        $('#lab-error').textContent = copying ? 'Wait for the role to load.' : 'Add a role to this lab.';
+        $('#lab-error').textContent = copying ? 'Wait for the machine to load.' : 'Add a machine to this lab.';
         if (!copying) showAdd();
         return false;
       }
       for (const machine of machines) {
+        machine.key.setCustomValidity(machines.some(other => other !== machine &&
+          other.key.value.toLowerCase() === machine.key.value.toLowerCase()) ? 'Choose a different name for each machine.' : '');
         const invalid = [...machine.area.querySelectorAll('input,select,textarea')].find(input => input.willValidate && !input.validity.valid);
         if (invalid) {
           selectMachine(machine);
@@ -73,22 +84,44 @@ function designLab(catalog, options, recipes, pack, initialScriptId, recipe) {
     const focusUid = rail.contains(document.activeElement) ? document.activeElement.dataset.chooseRole : '';
     rail.innerHTML = machines.length ? machines.map(m =>
       '<button type="button" data-choose-role="' + m.uid + '"' + (m === active ? ' aria-current="true"' : '') + '>' +
-      '<span class="bi bi-' + (m.intent === 'Existing VM' ? 'terminal' : 'pc-display') + '" aria-hidden="true"></span><span><strong>' + esc(m.key.value || 'Unnamed role') + '</strong><small>' + esc(m.intent) +
+      '<span class="bi bi-' + (m.intent === 'Existing VM' ? 'terminal' : 'pc-display') + '" aria-hidden="true"></span><span><strong>' + esc(m.key.value || 'Unnamed machine') + '</strong><small>' + esc(m.intent) +
       ' · ' + m.stepCount + (m.stepCount === 1 ? ' step' : ' steps') + '</small></span></button>').join('') :
-      '<p>Roles appear here as you add them.</p>';
+      '<p>Add your first machine, then choose its scripts.</p>';
+    $('#lab-next').disabled = $('#lab-setup').disabled = !machines.length || copying;
     if (focusUid) rail.querySelector('[data-choose-role="' + focusUid + '"]')?.focus();
+  }
+  function dependsOn(start,goal) {
+    const pending = [start], visited = new Set();
+    while (pending.length) {
+      const id = pending.pop();
+      if (id === goal) return true;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      pending.push(...machines.find(m => m.uid === id).after);
+    }
+    return false;
   }
   function dependencies() {
     for (const machine of machines) {
-      const names = () => machines.filter(other => machine.after.has(other.uid)).map(other => other.key.value || 'Unnamed role');
+      const names = () => machines.filter(other => machine.after.has(other.uid)).map(other => other.key.value || 'Unnamed machine');
       const panel = machine.area.querySelector('.design-dependencies');
-      panel.innerHTML = '<h4>Starts after</h4>' + (machines.length === 1 ? '<p>No other roles in this lab.</p>' :
+      panel.hidden = machines.length === 1;
+      panel.innerHTML = '<h4>Starts after</h4><p>Wait for these machines and their scripts to finish successfully.</p>' +
         machines.filter(m => m !== machine).map(other => '<label class="check"><input type="checkbox" data-dependency="' + other.uid + '"' +
-        (machine.after.has(other.uid) ? ' checked' : '') + '>' + esc(other.key.value || 'Unnamed role') + '</label>').join(''));
+        (machine.after.has(other.uid) ? ' checked' : '') + '>' + esc(other.key.value || 'Unnamed machine') + '</label>').join('');
       panel.onchange = e => {
         const uid = Number(e.target.dataset.dependency);
-        if (e.target.checked) machine.after.add(uid); else machine.after.delete(uid);
+        if (e.target.checked) {
+          if (dependsOn(uid,machine.uid)) {
+            e.target.checked = false;
+            $('#lab-error').textContent = 'These machines would wait for each other. Change the start order first.';
+            return;
+          }
+          machine.after.add(uid);
+        } else machine.after.delete(uid);
+        $('#lab-error').textContent = '';
         machine.updateHeading(names());
+        outline();
       };
       machine.updateHeading(names());
     }
@@ -103,13 +136,13 @@ function designLab(catalog, options, recipes, pack, initialScriptId, recipe) {
     if (item) { selectMachine(machines.find(m => m.uid === Number(item.dataset.chooseRole))); active.area.querySelector('h3').focus(); }
   };
   function add(source, suggestedName = source.name) {
-    if (machines.length >= 20) throw Error('A lab can include up to 20 roles.');
+    if (machines.length >= 20) throw Error('A lab can include up to 20 machines.');
     const used = new Set(machines.map(m => m.key.value.toLowerCase()));
     const [key] = suggestedLabNames([suggestedName || 'vm'],15,used);
     const machine = designMachine(++sequence,key,source,catalog,options,outline);
     machines.push(machine);
     fields.querySelector('#design-machines').append(machine.area);
-    machine.key.oninput = () => { dependencies(); outline(); };
+    machine.key.oninput = () => { machine.key.setCustomValidity(''); dependencies(); outline(); };
     machine.area.querySelector('[data-remove-machine]').onclick = () => {
       const index = machines.indexOf(machine);
       machines.splice(index,1);
@@ -133,7 +166,7 @@ function designLab(catalog, options, recipes, pack, initialScriptId, recipe) {
     ['copy','VM blueprint','Copy settings from a machine on this server.'],
     ['existing','Existing VM','Run steps on a machine already in the lab.']
   ];
-  chooser.innerHTML = '<h3>Add a role</h3><fieldset class="design-intents"><legend>Role source</legend>' +
+  chooser.innerHTML = '<h3>Add a machine</h3><fieldset class="design-intents"><legend>Start from</legend>' +
     modes.map(([id,label,detail],i) => '<label><input type="radio" name="role_method" value="' + id + '"' + (!i ? ' checked' : '') +
       '><span><strong>' + label + '</strong><small>' + detail + '</small></span></label>').join('') +
     '</fieldset><div class="design-add-input"></div><div class="design-add-actions"><button type="button" class="primary" id="design-accept-role">Add to lab</button></div>';
@@ -155,7 +188,7 @@ function designLab(catalog, options, recipes, pack, initialScriptId, recipe) {
         '<p>' + (mode === 'copy' ? 'No VM blueprints are available on this server.' : 'Select the actual VM when you deploy.') + '</p>';
       addButton.disabled = mode === 'copy' && !choices.length;
     }
-    slot.insertAdjacentHTML('beforeend',wf('role_name','Role name (optional)','','text','maxlength="15" pattern="[A-Za-z](?:[A-Za-z0-9\\-]{0,13}[A-Za-z0-9])?" placeholder="Use a suggested name"'));
+    slot.insertAdjacentHTML('beforeend',wf('role_name',mode === 'existing' ? 'Label in this lab (optional)' : 'Machine name (optional)','','text','maxlength="15" pattern="[A-Za-z](?:[A-Za-z0-9\\-]{0,13}[A-Za-z0-9])?" placeholder="Use a suggested name"'));
     if (!options && mode === 'new') slot.insertAdjacentHTML('beforeend','<p>Live media are unavailable. Choose the source at deployment.</p>');
   }
   chooser.querySelector('.design-intents').onchange = addInputs;addInputs();
@@ -164,7 +197,7 @@ function designLab(catalog, options, recipes, pack, initialScriptId, recipe) {
     const mode = selection();
     const roleName = chooser.querySelector('[name=role_name]');
     if (!roleName.reportValidity()) return;
-    copying = true;chooser.inert = true;
+    copying = true;chooser.inert = true;outline();
     $('#lab-status').textContent = mode === 'saved' || mode === 'copy' ? 'Reading build settings…' : '';
     try {
       let source;
@@ -189,10 +222,17 @@ function designLab(catalog, options, recipes, pack, initialScriptId, recipe) {
         (source.os ? machine.area.querySelector('h3') : machine.area.querySelector('[name=os]')).focus();
       }
     } catch(error) { if (labActive(fields)) $('#lab-error').textContent = error.message; }
-    finally { copying=false;chooser.inert=false;if(labActive(fields)) $('#lab-status').textContent=''; }
+    finally { copying=false;chooser.inert=false;if(labActive(fields)) { $('#lab-status').textContent=''; outline(); } }
   };
   fields.querySelector('#design-add-role').onclick = showAdd;
-  if (pack) {
+  if (starter) {
+    for (const m of starter.machines) {
+      const steps = m.tasks.map(({id,params}) => ({item:catalog.find(t => t.id === id),ref:{id},params}));
+      const machine = add({name:m.key,os:m.os,source:m.source,steps});
+      for (const parent of machines.filter(other => m.after.includes(other.key.value))) machine.after.add(parent.uid);
+    }
+    dependencies();selectMachine(machines[0]);
+  } else if (pack) {
     for (const m of pack.machines) add({...m,name:m.key,tasks:m.editable_tasks,base_pack_id:pack.id,base_role:m.key,basis:'pack'});
     pack.machines.forEach((m,i) => machines.filter(other => m.after?.includes(other.key.value)).forEach(other => machines[i].after.add(other.uid)));
     dependencies();selectMachine(machines[0]);
@@ -201,7 +241,7 @@ function designLab(catalog, options, recipes, pack, initialScriptId, recipe) {
     add({...recipe,name,basis:'recipe'});
   } else if (initialScriptId) {
     const item = catalog.find(t => t.id === initialScriptId);
-    if (item) add({os:item.platform === 'windows' ? 'windows' : 'ubuntu',prefill:item});
+    if (item) add({os:item.platform === 'windows' ? 'windows' : 'ubuntu',steps:[{item,ref:{id:item.id},params:{}}]});
     else { showAdd(); $('#lab-error').textContent = 'The selected script is no longer in the library.'; }
   } else showAdd();
   fields.querySelector('[name=lab_name]').focus();
@@ -215,7 +255,8 @@ function designMedia(os, kind, options) {
   }
   if (kind !== 'iso') return [];
   return destinations.flatMap(dest => {
-    const isos = os === 'windows' ? [...dest.isos,...options.local_isos] : dest[os + '_isos'] || [];
+    const isos = os === 'windows' ? windowsMedia(dest,options.local_isos).filter(iso => !dest.driver_isos.includes(iso.id)) :
+      dest[os + '_isos'] || [];
     return isos.map(iso => ({node:dest.node,source:iso.id,name:iso.label.replace(/ \(ISO library\)$/, '')}));
   });
 }
@@ -230,14 +271,14 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
   const intent = existingTarget ? 'Existing VM' : copied.basis === 'recipe' ? 'Saved build' :
     ['guided','hardware'].includes(copied.basis) ? 'VM blueprint' : 'New VM';
   area.innerHTML = '<div class="design-role-head"><div><h3 tabindex="-1"></h3><p class="design-role-summary"></p></div>' +
-    '<button type="button" data-remove-machine>Remove role</button></div>' +
-    '<nav class="design-role-tabs" aria-label="Role editor"><button type="button" data-role-pane="process">Process</button>' +
-    '<button type="button" data-role-pane="settings">Role settings</button></nav>' +
-    '<div class="design-process"><h4>Process steps</h4><div class="design-step-host"></div></div>' +
+    '<button type="button" data-remove-machine>Remove machine</button></div>' +
+    '<nav class="design-role-tabs" aria-label="Machine editor"><button type="button" data-role-pane="process">Scripts</button>' +
+    '<button type="button" data-role-pane="settings">Settings &amp; order</button></nav>' +
+    '<div class="design-process"><div class="design-step-host"></div></div>' +
     '<div class="design-settings"><h4>Machine settings</h4>' +
     (existingTarget ? '<p>Choose the exact target VM when deploying this lab.</p>' :
       ['guided','hardware','recipe'].includes(copied.basis) ? '<p>Based on ' + esc(copied.name) + '.</p>' : '') + '<div class="form-grid">' +
-    wf('key',existingTarget ? 'Role name in this lab' : 'Machine name',name,'text','required maxlength="15" pattern="[A-Za-z](?:[A-Za-z0-9\\-]{0,13}[A-Za-z0-9])?"') +
+    wf('key',existingTarget ? 'Label in this lab' : 'Machine name',name,'text','required maxlength="15" pattern="[A-Za-z](?:[A-Za-z0-9\\-]{0,13}[A-Za-z0-9])?"') +
     labSelect('os','Operating system',systems,originalOS || '') + '</div><div class="design-source">' +
     (existingTarget ? wf('target_hint','Suggested VM name (optional)',initialSource.hint || '','text','maxlength="100"') : '') + '</div>' +
     (existingTarget ? '' : '<details class="design-hardware"><summary>Hardware and guest settings</summary><div class="design-resources">' +
@@ -248,13 +289,13 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
   const el = n => area.querySelector('[name="' + n + '"]');
   const key = el('key'), os = el('os'), after = new Set();
   let source = {...initialSource}, editor;
-  let selected = copied.prefill ? [{item:copied.prefill,ref:{id:copied.prefill.id},params:{}}] :
+  let selected = copied.steps ||
     (copied.tasks || []).map((item,original) => ({item,ref:{original},params:{...item.params}}));
   let stepCount = selected.length;
   let prerequisites = [];
   function updateHeading(requiredRoles = prerequisites) {
     prerequisites = requiredRoles;
-    area.querySelector('h3').textContent = key.value || 'Unnamed role';
+    area.querySelector('h3').textContent = key.value || 'Unnamed machine';
     const platform = os.value === 'linux' ? 'Linux' : os.value === 'windows' ? 'Windows' : linuxNames[os.value];
     area.querySelector('.design-role-summary').textContent = [intent,platform,prerequisites.length ? 'After ' + prerequisites.join(', ') : 'No prerequisites'].filter(Boolean).join(' · ');
   }
@@ -276,7 +317,8 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
     holder.innerHTML = '<div class="form-grid">' + ws('source_kind','Install from',choices,source.kind) + '<div class="design-hint"></div></div><div class="design-edition"></div>';
     holder.hidden = !os.value;
     const candidates = designMedia(os.value,source.kind,options);
-    const names = [...new Set(candidates.map(c => c.name))].sort();
+    const names = [...new Set(candidates.map(c => c.name))];
+    if (os.value !== 'windows' || source.kind !== 'iso') names.sort();
     if (source.kind !== 'cloud') {
       const choices = [['','Choose at deployment'],...names.map(n => ['name:'+n,n]),['custom','Enter another name…']];
       const selectedHint = source.hint ? names.includes(source.hint) ? 'name:'+source.hint : 'custom' : '';
@@ -335,7 +377,7 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
     const platform = os.value === 'windows' ? 'windows' : 'linux';
     stepCount = selected.length;
     editor = mountScriptSequence(area.querySelector('.design-step-host'),{
-      catalog:os.value ? catalog.filter(t => t.platform === platform) : [],steps:selected,portable:true,catalogView:'list',
+      catalog:os.value ? catalog : [],authorPlatform:os.value ? platform : null,steps:selected,portable:true,catalogView:'list',
       occupied:[...(source.kind === 'iso' ? options?.iso_setup_letters || [] : []),...(settings.data_disks || []).map(d => d.letter).filter(Boolean)],
       onChange(steps) {
         if (steps.length !== stepCount) { stepCount = steps.length; onChange(); }

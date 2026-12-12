@@ -28,7 +28,7 @@ import ubuntu_build
 import windows_build
 import windows_setup
 from provisioning import PROFILES,windows_setup_key,windows_options
-from guest_tasks import DOMAIN_CONTROLLER, public_params, selected_drive_letters
+from guest_tasks import DOMAIN_CONTROLLER, check_domain_changes, public_params, selected_drive_letters
 from vm_config import machine_identity, vm_path
 
 LINUX_INSTALLERS = {'ubuntu': ubuntu_build, 'debian': debian_build, 'rocky': rocky_build}
@@ -218,8 +218,7 @@ class SimpleFlow:
         requests=d.get('tasks',[])
         if not isinstance(requests,list): raise ValueError('Choose software or saved scripts')
         if selections is None: selections=self.m.task_selection(requests) if requests else []
-        if any(s['item']['id']==DOMAIN_CONTROLLER for s in selections) and (count!=1 or purpose!='vm'):
-            raise ValueError('Create one working Windows VM for the first domain controller.')
+        check_domain_changes(selections, count, template=purpose!='vm')
         requested_tasks=[dict(id=s['item']['id'],params=public_params(s)) for s in selections]
         if any(t['item']['platform']!=('windows' if os=='windows' else 'linux') for t in selections):
             raise ValueError('Choose scripts for the selected operating system')
@@ -561,8 +560,7 @@ def register(app,manager,lifecycle):
             recorded=linux_install.template_identities(linux_install.template_builds(manager))
             for distro in LINUX_INSTALLERS:
                 result[distro+'_templates']=[]
-            client=operations.Proxmox()
-            try:
+            with operations.proxmox_session() as client:
                 for guest in targets:
                     path=f'nodes/{guest["node"]}/qemu/{guest["vmid"]}/config'
                     try:
@@ -575,15 +573,14 @@ def register(app,manager,lifecycle):
                         ostype=''
                     platforms[management.target_id(guest)]=('windows' if ostype.startswith(('win','w2k','wvista','wxp'))
                         else 'linux' if ostype in ('l24','l26') else None)
-            finally:
-                client.session.close()
             result['platforms']=platforms
         return jsonify(result)
     @app.get('/api/simple/options')
     def options(): return jsonify(flow.options())
     @app.get('/api/simple/resources')
     def resources():
-        rows=operations.Proxmox().resources()
+        with operations.proxmox_session() as client:
+            rows=client.resources()
         saved={r['id']:r for r in manager.all('connections') if r.get('verified_at') and r.get('platform')=='windows'}
         for row in rows:
             if row.get('type')=='qemu' and not row.get('template'):

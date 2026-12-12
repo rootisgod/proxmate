@@ -1,5 +1,45 @@
 # Proxmate architecture audit
 
+## Follow-up on 12 December 2026
+
+This review started at `d554592`. It followed the browser, public API, SQLite records, background reviews and worker through machine creation, lab deployment, inventory refresh, history, connection replacement and dashboard recovery. The November findings below describe the earlier revision.
+
+| Priority and evidence | Change and verification | Remaining limits |
+| --- | --- | --- |
+| High. A creation record survived reuse of a VM ID. `LabRuns.status` reports a historical fact. Using it alone to choose a current machine could select another guest. | `lab_inspection.recorded_identities` and `check_identity` compare the deployment, original job and node with a concrete VM identity. Existing roles also require the reviewed name and disks. Console navigation repeats the check. `tests/test_lab_inspection.py` covers replacements, moves, missing evidence, templates, locks and a restore under a new key. | The cleanup preview grants no authorization. It rechecks local jobs and credentials after the network reads. An operator can still change a guest after the check. Existing machines and all credentials are retained. |
+| High. A delayed inventory read held `server.lock` while the worker needed it to check the queue. Background reviews also relied on the caller to acquire the correct lock. | `app.connection_boundary` and `Reviews.submit` pin the selected server while I/O runs outside the worker lock. The delayed-host test allows a queue check, refuses disconnect and verifies release after success and failure. A rejected review submission also releases its pin. | The process still has one selected connection provider and one mutation worker. Keep transactional claims and the selected-server checks together. |
+| High. `app.jobs` returns the latest 100 jobs. Older waiting jobs could disappear from the operator’s queue count. Inventory failure could also hide local progress. | `activity.py` reads full status counts and pages by creation time and job ID. The dashboard polls the newest page plus older active jobs and reads logs on demand. Tests cover tied timestamps, concurrent submissions, blocked jobs, an unreadable payload and an inventory outage. | Text searches can scan the retained history. They decrypt batches after each SQLite read and search only public fields. No plaintext index, migration or background task was added. |
+| Medium. The transaction context in `app.db` left open file handles. The disposable Windows dashboard could not release its database at shutdown. | The database context now closes the connection after commit or rollback. `tests/test_api.py` checks both outcomes. The same temporary-dashboard workflow then exited cleanly. HTTP sessions for inventory and console checks also close on errors. | Callers must finish reading cursors within the database context. |
+| Medium. Several POST handlers raised HTTP 502 for valid JSON of the wrong type. A duplicate OpenAPI key could hide the lab pack import schema. | Request bodies are checked after authentication and server selection. Login keeps its attempt limit. API tests check 400 responses without creating jobs. The pack specification test checks key uniqueness and resolves both inspection schemas. | Endpoint-specific validation still owns required fields, units, trust and confirmation. |
+
+The previous startup issue was already resolved in the reviewed revision. `recover_worker_state` reconciles unfinished work before the worker and scheduler start. The larger separation of operating-system decisions in `SimpleFlow.plan` remains a follow-up for the next provider change.
+
+### Measurements and checks
+
+On the idle published dashboard, the 108 retained jobs occupied two pages. The most recent 100 contained about 474 KB of encoded payloads. Eleven authenticated loopback requests per case gave these measurements.
+
+| Request | Median | Response body |
+| --- | ---: | ---: |
+| Existing `/api/jobs?summary=1` | 12.0 ms | 28,062 bytes |
+| Initial `/api/activity` with totals and management targets | 17.1 ms | 32,513 bytes |
+| Unchanged `/api/activity` with `If-None-Match` | 9.0 ms | 0 bytes |
+
+These are idle observations. The first page does more work. An unchanged poll still reads and hashes the encoded rows, then skips decryption and response serialization. The test for HTTP 304 fails if a payload is decoded.
+
+The Python 3.12 suite passed 492 tests, including 147 selected by `-k lab`. The dashboard suite passed 78 tests. The OpenAPI validator, editor build, 18 Windows bootstrap checks, 11 simulated disk cases and offline container checks passed. Disposable installations exercised persistence, portable transfer, complete recovery, update refusal with a waiting job and repeat updates. The LXC test now consumes the full preview before checking its text. It passed with a delay between output lines and on six additional runs.
+
+The live queue was idle before recreation. Chromium opened all 19 workspaces at widths of 1280, 390 and 320 pixels. Live checks covered both history pages, the earliest job’s log, full queue counts, inventory and an empty deployment list. Mixed-role checks and console identity changes used disposable fixtures because there were no live deployments. No live VM was provisioned, changed or removed for this review.
+
+### Inventory, backup and lab power follow-up
+
+The inventory changes keep periodic refreshes on the lightweight resource feed. Only an explicit scan reads backup catalogues. `backup_coverage.py` distinguishes node-local storage from shared storage and treats an incomplete scan without a match as unknown. A matching VM ID alone cannot establish archive ownership. The backup review checks active storage on each selected node. The worker checks again and requires a Proxmox task ID.
+
+`lab_power.py` uses the original deployment order and the ownership checks in `lab_inspection.py`. It queues one reviewed job outside the build dependency graph. The busy check and the worker’s waiting-job guard cover every created VM ID, including roles already in the requested state. Recovery retains the history and interrupts incomplete power work. Existing script targets receive no power requests.
+
+The expanded suite passed 535 Python tests, including 170 selected by `-k lab`, and 82 dashboard tests. The OpenAPI validator and response checks, editor build, container checks and two-dashboard recovery passed. A disposable dashboard exercised backup, ordered startup, a no-change review and reverse shutdown through Chromium and the real worker with simulated Proxmox responses. The live checks covered inventory and backup filtering at 12 widths, all 19 workspaces at three widths and a partial archive scan. No live guest actions were submitted. There were no live deployments to exercise.
+
+## Original assessment
+
 21 November 2026. Baseline revision `fba1797`. This assessment covers the first-party module inventory and dependency relationships. The detailed inspection followed guided builds, existing-machine operations, job recovery, server replacement and dashboard polling through their callers and tests. Generated editor assets, third-party implementations and individual CSS declarations were outside the detailed review.
 
 ## How the application fits together

@@ -19,6 +19,32 @@ test('Help is above API documentation and its topic and workspace links resolve'
   }finally{dashboard.window.close();help.window.close()}
 });
 
+test('the API reference links to each topic in reading order and tracks the selected section',()=>{
+  const {window:w}=new JSDOM(fs.readFileSync('static/api.html','utf8'),{
+    url:'https://dashboard.test/api/docs#domain-labs',runScripts:'outside-only'
+  });
+  try{
+    const doc=w.document;
+    const topics=[...doc.querySelectorAll('.guide-index a')].map(a=>a.hash.slice(1));
+    assert.deepEqual(topics,[...doc.querySelectorAll('article[id]')].map(a=>a.id));
+    assert.equal(new Set(topics).size,topics.length);
+    assert.ok(doc.querySelector('head script[src="/static/theme.js"]'));
+    assert.equal(doc.querySelector('main a[href="/static/llms.txt"]').pathname,'/static/llms.txt');
+    w.matchMedia=()=>({matches:true,addEventListener(){}});
+    w.eval(fs.readFileSync('static/help.js','utf8'));
+    const index=doc.querySelector('.guide-index details');
+    assert.equal(index.open,false);
+    assert.equal(index.querySelector('[aria-current=location]').hash,'#domain-labs');
+    index.open=true;
+    const first=index.querySelector('a');
+    first.click();
+    assert.equal(index.open,false);
+    w.location.hash=first.hash;
+    w.dispatchEvent(new w.HashChangeEvent('hashchange'));
+    assert.equal(index.querySelector('[aria-current=location]'),first);
+  }finally{w.close()}
+});
+
 test('sidebar stays distinct from the workspace and its navigation stays legible in both themes',()=>{
   const {window:w}=new JSDOM(fs.readFileSync('static/index.html','utf8'));
   const doc=w.document;
@@ -64,16 +90,16 @@ test('sidebar stays distinct from the workspace and its navigation stays legible
   }finally{w.close()}
 });
 
-test('appearance follows the device, remembers an override and synchronizes open tabs',()=>{
+test('appearance defaults to dark, remembers System and synchronizes explicit choices across tabs',()=>{
   const dom=new JSDOM(fs.readFileSync('static/index.html','utf8'),{url:'https://dashboard.test',runScripts:'outside-only'});
   const w=dom.window, root=w.document.documentElement, picker=w.document.querySelector('#appearance');
   const device=new w.EventTarget();
-  device.matches=true;
+  device.matches=false;
   w.matchMedia=()=>device;
   const choose=mode=>{picker.value=mode;picker.dispatchEvent(new w.Event('change',{bubbles:true}))};
   try{
     w.eval(fs.readFileSync('static/theme.js','utf8'));
-    assert.equal(root.dataset.theme,'dark');assert.equal(picker.value,'system');
+    assert.equal(root.dataset.theme,'dark');assert.equal(picker.value,'dark');
     assert.equal(w.localStorage.length,0);
     choose('light');
     device.dispatchEvent(new w.Event('change'));
@@ -81,9 +107,13 @@ test('appearance follows the device, remembers an override and synchronizes open
     w.dispatchEvent(new w.StorageEvent('storage',{key:'proxmate.appearance',newValue:'dark'}));
     assert.equal(root.dataset.theme,'dark');assert.equal(picker.value,'dark');
     choose('system');device.matches=false;device.dispatchEvent(new w.Event('change'));
-    assert.equal(root.dataset.theme,'light');assert.equal(w.localStorage.length,0);
+    assert.equal(root.dataset.theme,'light');assert.equal(w.localStorage.getItem('proxmate.appearance'),'system');
     device.matches=true;device.dispatchEvent(new w.Event('change'));
     assert.equal(root.dataset.theme,'dark');
+    device.matches=false;device.dispatchEvent(new w.Event('change'));
+    assert.equal(root.dataset.theme,'light');
+    w.dispatchEvent(new w.StorageEvent('storage',{key:null,newValue:null}));
+    assert.equal(root.dataset.theme,'dark');assert.equal(picker.value,'dark');
   }finally{w.close()}
 });
 
@@ -91,18 +121,18 @@ test('appearance resolves before the body exists and works with unavailable stor
   const script=fs.readFileSync('static/theme.js','utf8');
   const html='<head><script>'+script+';window.firstTheme=document.documentElement.dataset.theme;</script></head>'+
     '<body><label><span class="appearance-icon"></span><select id="appearance"><option>system</option><option>light</option><option>dark</option></select></label></body>';
-  for(const blocked of [false,true]){
+  for(const stored of ['blocked',null,'system','light','dark','invalid']){
     const dom=new JSDOM(html,{url:'https://dashboard.test',runScripts:'dangerously',beforeParse(w){
-      if(blocked)Object.defineProperty(w,'localStorage',{get(){throw new Error('unavailable')}});
-      else w.localStorage.setItem('proxmate.appearance','dark');
+      if(stored==='blocked')Object.defineProperty(w,'localStorage',{get(){throw new Error('unavailable')}});
+      else if(stored)w.localStorage.setItem('proxmate.appearance',stored);
     }});
     const w=dom.window, picker=w.document.querySelector('select');
     try{
       await new Promise(resolve=>w.document.addEventListener('DOMContentLoaded',resolve,{once:true}));
-      assert.equal(w.firstTheme,blocked?'light':'dark');
-      assert.equal(picker.value,blocked?'system':'dark');
-      picker.value='dark';picker.dispatchEvent(new w.Event('change',{bubbles:true}));
-      assert.equal(w.document.documentElement.dataset.theme,'dark');
+      assert.equal(w.firstTheme,['system','light'].includes(stored)?'light':'dark');
+      assert.equal(picker.value,['system','light'].includes(stored)?stored:'dark');
+      picker.value='light';picker.dispatchEvent(new w.Event('change',{bubbles:true}));
+      assert.equal(w.document.documentElement.dataset.theme,'light');
     }finally{w.close()}
   }
 });
@@ -131,7 +161,9 @@ test('existing VMs ask for a missing login and show only the selected script inp
   try{
     w.document.querySelector('[data-simple="apply"]').click();await f.settle();
     const form=w.document.querySelector('#manage-form');
-    form.querySelector('[name=target]').checked=true;
+    assert.ok(form.querySelector('#manage-submit').disabled);
+    form.querySelector('[name=target]').click();
+    assert.ok(!form.querySelector('#manage-submit').disabled);
     form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await f.settle();
     assert.equal(form.elements.packages,undefined);assert.equal(form.elements.chocolatey,undefined);
     form.elements.script.value='install-chocolatey';form.elements.script.dispatchEvent(new w.Event('change'));
@@ -158,7 +190,7 @@ test('machine inventory is the landing screen with advanced tools collapsed',asy
     assert.equal(w.document.querySelector('.advanced-nav').open,false);
     assert.ok(f.calls.some(([url])=>url==='/api/simple/resources'));
     assert.equal(f.calls.some(([url])=>url==='/api/state'),false);
-    assert.ok(f.calls.some(([url])=>url==='/api/jobs?summary=1'));
+    assert.ok(f.calls.some(([url])=>url==='/api/activity'));
     w.document.querySelector('[data-view="backups"]').click();await f.settle();
     assert.equal(f.calls.filter(([url])=>url==='/api/state').length,1);
     assert.equal(w.document.querySelector('h1').textContent,'Backups');
@@ -172,7 +204,7 @@ test('advanced activity views filter jobs and preserve the full Progress history
     const rows=['backup','ansible','start'].map(action=>({id:action,action,status:'succeeded',created:1}));
     Object.defineProperty(w.document,'hidden',{value:false});
     const fetch=w.fetch;
-    w.fetch=async(url,opts)=>url==='/api/jobs?summary=1'?{ok:true,json:async()=>rows}:fetch(url,opts);
+    w.fetch=async(url,opts)=>url==='/api/activity'?activityResponse(rows):fetch(url,opts);
     await w.eval('pollDashboard()');
     for(const [view,expected] of [['backups',['backup']],['ansible',['ansible']],['jobs',['backup','ansible','start']]]){
       w.document.querySelector('nav [data-view="'+view+'"]').click();
@@ -191,7 +223,7 @@ test('job logs load on open and update only when the open job changes',async()=>
     let reads=0;
     const fetch=w.fetch;
     w.fetch=async(url,opts)=>{
-      if(url==='/api/jobs?summary=1')return {ok:true,json:async()=>[{...job}]};
+      if(url==='/api/activity')return activityResponse([{...job}]);
       if(url==='/api/jobs/test-job'){reads++;return {ok:true,json:async()=>({...job,log:'progress '+job.updated})}}
       return fetch(url,opts);
     };
@@ -206,6 +238,98 @@ test('job logs load on open and update only when the open job changes',async()=>
     assert.equal(w.document.querySelector('#job-log').textContent,'progress 2');
     assert.equal(reads,2);
     assert.equal(f.calls.some(([url])=>url==='/api/state'),false);
+  }finally{f.close()}
+});
+
+test('Activity shows older active and blocked jobs, searches public targets and pages without losing focus',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    const row={id:'new',action:'manage',operation:'tasks',display_name:'Run scripts',status:'succeeded',created:100,updated:120,
+      targets:[{node:'north',vmid:202,name:'<files>'},{node:'south',vmid:203,name:'backup'}]};
+    const waiting={id:'waiting',action:'simple',status:'waiting',wait_deadline:3650,created:2,target:{vmid:201,name:'old-web'}};
+    const blocked={id:'blocked',action:'simple',status:'blocked',created:1,target:{vmid:205,name:'dependent'}};
+    const counts={all:102,active:1,attention:1};
+    let completeSearch,unchanged=false;
+    const fetch=w.fetch;
+    w.fetch=async(url,opts)=>{
+      if(url==='/api/activity'){
+        if(unchanged){
+          assert.equal(opts.headers['If-None-Match'],'"one"');
+          return {status:304,ok:false,json:()=>assert.fail('304 has no body')};
+        }
+        return {...activityResponse([row],{counts,next_before:'new',older_active:[waiting]}),headers:{get:()=>'"one"'}};
+      }
+      if(url==='/api/activity?before=new')return activityResponse([waiting,blocked],{counts});
+      if(url==='/api/activity?filter=attention')return activityResponse([blocked],{counts});
+      if(url==='/api/activity?q=old-web')return activityResponse([waiting],{counts});
+      if(url==='/api/activity?q=stale')return new Promise(resolve=>{completeSearch=resolve});
+      return fetch(url,opts);
+    };
+    await w.eval('refresh()');
+    const click=selector=>doc.querySelector(selector).click();
+    const ids=()=>[...doc.querySelectorAll('#content [data-log]')].map(b=>b.dataset.log);
+    click('nav [data-view=jobs]');await f.settle();
+    assert.deepEqual(ids(),['new']);
+    assert.match(doc.querySelector('.job-action').textContent,/Run scripts/);
+    assert.match(doc.querySelector('#content').textContent,/<files>/);
+    assert.equal(doc.querySelector('#content files'),null);
+    assert.match(doc.querySelector('[data-activity-filter=active]').textContent,/1/);
+    assert.match(doc.querySelector('[data-activity-filter=all]').textContent,/102/);
+    click('[data-page=older]');await f.settle();assert.deepEqual(ids(),['waiting','blocked']);
+    assert.match(doc.querySelector('#activity-results').textContent,/Guest setup deadline/);
+    assert.match(doc.querySelector('#activity-results').textContent,/Prerequisite unsuccessful/);
+    click('[data-page=newer]');await f.settle();assert.deepEqual(ids(),['new']);
+    click('[data-activity-filter=active]');await f.settle();assert.deepEqual(ids(),['waiting']);
+    click('[data-activity-filter=attention]');await f.settle();assert.deepEqual(ids(),['blocked']);
+    click('[data-activity-filter=all]');
+    const field=doc.querySelector('#activity-search');
+    const search=q=>{field.value=q;field.form.requestSubmit()};
+    search('stale');await f.settle();search('old-web');await f.settle();
+    completeSearch(activityResponse([row],{counts}));await f.settle();
+    assert.deepEqual(ids(),['waiting']);
+    field.focus();unchanged=true;
+    Object.defineProperty(doc,'hidden',{value:false});
+    await w.eval('pollDashboard()');
+    assert.equal(doc.activeElement,field);assert.equal(field.value,'old-web');
+    click('#activity-clear');await f.settle();assert.deepEqual(ids(),['new']);
+    doc.querySelector('.job-target details').open=true;
+    doc.querySelector('[data-log=new]').focus();
+    unchanged=false;
+    w.fetch=async url=>url==='/api/activity'?activityResponse([{...row,status:'queued',prerequisites_remaining:1},
+      {id:'legacy',action:'start',summary_unavailable:true,created:2,status:'failed'}]):fetch(url);
+    await w.eval('pollDashboard()');
+    assert.equal(doc.activeElement.dataset.log,'new');
+    assert.equal(doc.querySelector('.job-target details').open,true);
+    assert.match(doc.querySelector('.job-state').textContent,/1 prerequisite left/);
+    assert.match(doc.querySelector('#activity-results').textContent,/Job details unavailable/);
+    assert.equal(doc.querySelector('[data-log=legacy]'),null);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Activity and job logs work during inventory outages and recover from a failed history read',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    const fetch=w.fetch;
+    let offline=true;
+    const job={id:'done',action:'start',status:'succeeded',target:{vmid:307,node:'lab'},created:1,updated:2};
+    w.fetch=async(url,opts)=>{
+      if(url==='/api/simple/resources')throw Error('Host unreachable');
+      if(url==='/api/activity'){
+        if(offline)throw Error('Dashboard unavailable');
+        return activityResponse([job]);
+      }
+      if(url==='/api/jobs/done')return {ok:true,json:async()=>({...job,log:'Guest started'})};
+      return fetch(url,opts);
+    };
+    doc.querySelector('nav [data-view=jobs]').click();
+    await w.eval('refresh()');
+    assert.match(doc.querySelector('#content').textContent,/could not|unavailable/i);
+    assert.doesNotMatch(doc.querySelector('#content').textContent,/No jobs/);
+    offline=false;doc.querySelector('#activity-retry').click();await f.settle();
+    doc.querySelector('[data-log=done]').click();await f.settle();
+    assert.match(doc.querySelector('#job-log').textContent,/Guest started/);
+    assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });
 
@@ -324,6 +448,11 @@ test('script catalog filters builtins and saved source and opens a lab using the
     let launch;w.openLabDesigner=(...args)=>{launch=args};
     platform.value='linux';platform.dispatchEvent(new w.Event('change',{bubbles:true}));
     shown()[0].querySelector('[data-script-to-lab]').click();assert.deepEqual(launch,[null,'folder']);
+    const reset=doc.querySelector('[data-library-reset]');
+    reset.click();
+    assert.ok(reset.hidden);assert.equal(search.value,'');assert.equal(platform.value,'');
+    assert.equal(doc.activeElement,search);
+    assert.equal(shown().length,f.records.tasks.length);
     assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });
@@ -438,6 +567,145 @@ test('inventory polling discovers external changes while preserving search input
     assert.equal(w.document.activeElement,search);
     assert.match(w.document.querySelector('#machine-rows').textContent,/external-vm/);
     assert.equal(w.document.querySelector('[data-machine-key]').dataset.machineKey,'pve:205');
+  }finally{f.close()}
+});
+
+test('Inventory action menus make room, close on outside clicks and return focus on Escape',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    const power=doc.querySelector('.operation-controls .machine-menu');
+    const row=doc.querySelector('#machine-rows .machine-menu');
+    const trigger=row.querySelector('summary');
+    row.querySelector('div').style.position='absolute';
+    trigger.getBoundingClientRect=()=>({top:680,bottom:720});
+    row.querySelector('div').getBoundingClientRect=()=>({height:200});
+    power.querySelector('summary').click();
+    trigger.click();await f.settle();
+    assert.equal(power.open,false);
+    assert.equal(row.open,true);
+    assert.equal(row.classList.contains('opens-up'),true);
+    row.querySelector('button').focus();
+    doc.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(row.open,false);
+    assert.equal(doc.activeElement,trigger);
+    trigger.getBoundingClientRect=()=>({top:120,bottom:160});
+    trigger.click();await f.settle();
+    assert.equal(row.classList.contains('opens-up'),false);
+    doc.querySelector('h1').click();
+    assert.equal(row.open,false);
+    row.querySelector('div').style.position='static';
+    let inlineScroll;
+    row.scrollIntoView=options=>{inlineScroll=options.block};
+    trigger.focus();trigger.click();await f.settle();
+    assert.equal(inlineScroll,'nearest');
+    assert.equal(row.classList.contains('opens-up'),false);
+  }finally{f.close()}
+});
+
+test('Inventory shows host capacity, searchable tags, usage sorting and read-only containers',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,$=s=>doc.querySelector(s);
+  try{
+    const source=w.fetch,GiB=1024**3;
+    const rows=[
+      {node:'west',type:'node',status:'online',maxcpu:8,cpu:.46,maxmem:32*GiB,mem:17*GiB,uptime:86401},
+      {node:'east',type:'node',status:'offline',maxcpu:8,cpu:.98},
+      {node:'west',type:'storage',content:'images,rootdir',storage:'host-vm',status:'available',disk:80*GiB,maxdisk:100*GiB},
+      {node:'west',type:'storage',content:'iso,backup',storage:'usb',status:'available',disk:99*GiB,maxdisk:100*GiB},
+      {type:'lxc',node:'west',vmid:180,name:'<dns>',status:'running',mem:512*1024**2,uptime:7400},
+      {type:'qemu',node:'west',vmid:201,name:'box2',tags:'test;network',status:'running',maxcpu:2,cpu:.04,mem:4*GiB,maxmem:8*GiB,uptime:8640},
+      {type:'qemu',node:'west',vmid:202,name:'box10',tags:'files;office',status:'running',maxcpu:2,cpu:.96,mem:2*GiB,uptime:90000},
+      {type:'qemu',node:'west',vmid:203,name:'box11',status:'stopped',maxcpu:4,mem:50*GiB}];
+    w.fetch=(url,opts)=>url==='/api/simple/resources'?Promise.resolve({ok:true,json:async()=>rows}):source(url,opts);
+    await w.eval('refresh()');
+    const summary=$('#inventory-capacity summary');
+    assert.match(summary.textContent,/46%/);assert.match(summary.textContent,/15 GiB free/);
+    assert.match(summary.textContent,/80%/);assert.match(summary.textContent,/20 GiB free/);
+    assert.match($('.inventory-offline').textContent,/1 node/);
+    assert.match($('.capacity-details').textContent,/usb/);
+    const sort=$('#machine-sort'),search=$('#machine-search');
+    const first=()=>doc.querySelector('[data-machine-key]')?.dataset.machineKey;
+    assert.equal(first(),'west:201');
+    assert.equal($('#machine-rows .metric-cpu').value,4);
+    assert.equal($('#machine-rows .metric-mem').value,50);
+    assert.equal(doc.querySelectorAll('#machine-rows .metric-mem').length,1);
+    assert.equal($('#run-selected').classList.contains('primary'),false);
+    for(const [key,expected] of [['cpu','202'],['mem','201'],['uptime','202'],['vmid','201']]){
+      sort.value=key;sort.dispatchEvent(new w.Event('change'));assert.equal(first(),'west:'+expected);
+    }
+    search.value='OFFICE';search.dispatchEvent(new w.Event('input'));
+    $('#select-visible').click();assert.equal(first(),'west:202');
+    assert.equal($('#run-selected').classList.contains('primary'),true);
+    assert.equal(doc.querySelectorAll('[data-machine-key]:checked').length,1);
+    search.value='';search.dispatchEvent(new w.Event('input'));
+    assert.equal($('#select-visible').indeterminate,true);
+    $('[data-machine-status=stopped]').click();
+    assert.match($('#selection-info').textContent,/1 hidden/);
+    $('#select-visible').click();assert.match($('#selection-info').textContent,/2 selected/);
+    $('#clear-selection').click();assert.equal($('#inventory-selected').hidden,true);
+    assert.equal($('#run-selected').classList.contains('primary'),false);
+    assert.equal($('#machine-rows meter'),null);
+    $('[data-machine-key]').click();$('#clear-selection').click();
+    assert.equal($('[data-machine-key]').checked,false);
+    $('[data-machine-key]').click();
+    rows.find(g=>g.vmid===203).name='new-occupant';
+    await w.eval('refresh()');
+    assert.equal($('[data-machine-key]').checked,false);
+    assert.match($('#notice').textContent,/Selection updated/);
+    $('[data-machine-status=containers]').click();
+    assert.match($('#machine-rows').textContent,/<dns>.*CT 180.*Read only/s);
+    assert.equal($('#machine-rows dns, #machine-rows button, #machine-rows input'),null);
+    assert.ok($('.operation-controls').hidden&&$('#inventory-selection').hidden);
+    assert.equal(f.calls.some(([url])=>url.includes('backup-coverage')),false);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Inventory scans backups on request, filters by age and reviews the exact backup destination and VMs',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,$=s=>doc.querySelector(s);
+  try{
+    const source=w.fetch,submissions=[];
+    const nodes=[{node:'pve',status:'partial',stores:[{storage:'vault',status:'checked'},{storage:'usb',status:'offline'}]}];
+    const machines=[{vmid:201,node:'pve',name:'Test VM',status:'found',latest:{storage:'vault',ctime:1,size:2048}}];
+    let failed=true,renamed=true;
+    w.fetch=async(url,opts)=>{
+      const reply=value=>({ok:true,json:async()=>value});
+      if(url==='/api/simple/backup-coverage'){
+        assert.deepEqual(JSON.parse(opts.body),{});assert.equal(opts.headers['X-Proxmate-Server'],f.server.id);
+        if(failed)return {ok:false,status:502,json:async()=>({error:'Catalogue unavailable'})};
+        return reply({server_id:f.server.id,checked_at:864000,nodes,machines});
+      }
+      if(url==='/api/manage/plan'){
+        const d=JSON.parse(opts.body);submissions.push(d);
+        return reply({id:'check',operation:'backup',settings:{backup_storage:d.backup_storage,
+          backup_destinations:[{node:'pve',shared:true,available_bytes:72*1024**3}]},
+          targets:[{node:'pve',vmid:201,name:renamed?'replacement':'Test VM'}]});
+      }
+      if(url==='/api/manage/run'){submissions.push(JSON.parse(opts.body));return reply({id:'done'})}
+      if(url==='/api/jobs/done')return reply({id:'done',action:'manage',operation:'backup',log:'Queued.',status:'queued'});
+      return source(url,opts);
+    };
+    const scan=async()=>{$('#check-backups').click();await f.settle()};
+    await scan();assert.match($('#inventory-backups').textContent,/Catalogue unavailable/);
+    failed=false;await scan();
+    assert.match($('#inventory-backups').textContent,/usb \(offline\)/);
+    assert.match($('#machine-rows').textContent,/Backup 9 days ago · vault/);
+    const filter=$('#backup-filter');
+    filter.value='missing';filter.dispatchEvent(new w.Event('change'));assert.equal($('[data-machine-key]'),null);
+    filter.value='old';filter.dispatchEvent(new w.Event('change'));
+    $('[data-machine-key]').click();$('#backup-selected').click();
+    const form=$('#manage-form');
+    assert.equal(form.elements.backup_storage.options.length,1);
+    assert.equal(form.elements.backup_storage.value,'vault');
+    const submit=async()=>{$('#manage-submit').click();await f.settle()};
+    await submit();assert.match($('#manage-error').textContent,/machines or storage changed/);
+    renamed=false;await submit();
+    assert.deepEqual(submissions[1],{operation:'backup',targets:[{node:'pve',vmid:201}],backup_storage:'vault'});
+    assert.match($('#manage-fields').textContent,/vault.*Test VM/s);
+    assert.match($('#manage-fields').textContent,/Shared storage · 72 GiB free/);
+    await submit();assert.equal(submissions.length,2);
+    form.elements.confirmed.click();await submit();
+    assert.deepEqual(submissions[2],{plan_id:'check',confirmed:true});
+    assert.equal($('#job-log').dataset.job,'done');assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });
 
@@ -740,6 +1008,23 @@ test('Ubuntu simple setup has no ISO index, public-key or snippets-storage step'
   }finally{f.close()}
 });
 
+test('Cluster overview keeps specialist controls attached to their VM',async()=>{
+  const f=await fixture(),{w}=f,doc=w.document;
+  try{
+    const row=doc.querySelector('.inventory .machine-actions .row-actions');
+    const id=row.querySelector('[data-simple=apply]').dataset.id;
+    assert.ok(id);
+    const menu=row.querySelector('details');
+    menu.querySelector('summary').click();
+    assert.equal(menu.open,true);
+    const actions=[...menu.querySelectorAll('button')];
+    assert.deepEqual(actions.map(b=>b.dataset.mg||b.dataset.action),
+      ['manage-vm','connection','snapshots','backup','start','finish-setup','convert-template']);
+    for(const action of actions)assert.equal(action.dataset.record||action.dataset.id,id);
+    assert.ok(!doc.querySelector('.inventory [data-machine-key]'));
+  }finally{f.close()}
+});
+
 test('all provisioning wizards open over LAN HTTP without crypto.randomUUID',async()=>{
   const f=await fixture(),{w}=f;
   try{
@@ -748,6 +1033,7 @@ test('all provisioning wizards open over LAN HTTP without crypto.randomUUID',asy
     for(const kind of ['linux-cloud','windows','linux-iso']){
       await w.eval(`openWizard('${kind}')`);await f.settle();
       assert.equal(w.document.querySelector('#wizard').open,true,kind+' wizard opens');
+      assert.equal(w.document.querySelector('#wizard-steps [aria-current=step]').textContent,'1. Source');
       const key=w.eval('wizard.key');
       assert.match(key,/^[a-f0-9]{32}$/);
       assert.equal(keys.has(key),false,'Each new draft gets a separate request key');
@@ -1157,6 +1443,12 @@ test('ISO Library filters node files and explicitly verifies before handing the 
   }finally{f.close()}
 });
 
+function activityResponse(jobs, extra={}){
+  const counts={all:jobs.length,active:jobs.filter(j=>['queued','waiting','running'].includes(j.status)).length,
+    attention:jobs.filter(j=>['failed','interrupted','blocked'].includes(j.status)).length};
+  return {ok:true,status:200,json:async()=>({jobs,counts,next_before:null,older_active:[],...extra})};
+}
+
 async function fixture(initialServer={},startAtHome=false){
   const dom=new JSDOM(fs.readFileSync('static/index.html','utf8'),{url:'http://192.0.2.2:8091',runScripts:'dangerously'});
   const w=dom.window,calls=[],errors=[];
@@ -1175,7 +1467,7 @@ async function fixture(initialServer={},startAtHome=false){
     else if(url==='/api/server/test')value={ok:true,version:'9',nodes:['pve']};
     else if(url==='/api/session')value={csrf:'test-csrf'};
     else if(url==='/api/state')value={resources,nodes:[{node:'pve',status:'online'}],details:{pve:{storage:[{storage:'local-lvm',active:1,content:'images'},{storage:'local',active:1,content:'iso,backup'}],network:[{iface:'vmbr0',type:'bridge'}],isos:[],backups:[]}},local_isos:[],next_id:202};
-    else if(url==='/api/jobs?summary=1')value=[];
+    else if(url==='/api/activity')return activityResponse([]);
     else if(url==='/api/simple/resources')value=[...resources,{type:'node',node:'pve',status:'online'}];
     else if(url==='/api/simple/recipes')value=[];
     else if(url==='/api/lifecycle/state')value={families:[],versions:[],builds:[],policies:[],reports:[]};
@@ -1208,6 +1500,385 @@ async function fixture(initialServer={},startAtHome=false){
   };
   return {w,calls,errors,records,server,settle,build,close:()=>dom.window.close()};
 }
+
+test('Review now validates the machine, makes no run, and discards approval when editing',async()=>{
+  const f=await fixture({},true),doc=f.w.document;
+  try{
+    await f.build('windows');
+    const form=doc.querySelector('#simple-form'),quick=doc.querySelector('#simple-quick');
+    quick.click();await f.settle();
+    const plans=()=>f.calls.filter(([url])=>url==='/api/simple/plan');
+    assert.equal(plans().length,0);
+    form.elements.password.value='Setup-Guest#12345';
+    quick.click();quick.click();await f.settle();
+    assert.equal(plans().length,1);assert.deepEqual(plans()[0][1].tasks,[]);
+    assert.ok(!f.calls.some(([url])=>url==='/api/manage/schedules'));
+    assert.ok(doc.querySelector('#simple-fields .review-actions'));
+    assert.equal(doc.activeElement.textContent,'3. Review');
+    assert.equal(doc.activeElement.getAttribute('aria-current'),'step');
+    assert.ok(doc.querySelector('[data-edit-step="1"]').classList.contains('skipped'));
+    assert.equal(doc.querySelectorAll('#simple-steps .step-number').length,3);
+    form.elements.confirmed.click();doc.querySelector('#simple-back').click();
+    assert.equal(form.elements.edition.value,'7');
+    form.elements.name.value='newvm';
+    quick.click();await f.settle();
+    assert.equal(plans().at(-1)[1].name,'newvm');
+    assert.ok(!form.elements.confirmed.checked);
+    assert.ok(!('confirmed' in plans().at(-1)[1]));
+    doc.querySelector('[data-edit-step="1"]').click();
+    form.elements.chocolatey.click();form.elements.packages.value='git';
+    doc.querySelector('[data-edit-step="0"]').click();
+    assert.ok(quick.hidden);
+    doc.querySelector('#simple-next').click();await f.settle();
+    assert.equal(form.elements.packages.value,'git');
+    assert.ok(!f.calls.some(([url])=>url==='/api/simple/run'));
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('script target search keeps explicit VM selections, shows hidden counts and rejects a replacement',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    w.eval("state.resources.push({type:'qemu',vmid:205,node:'pve',name:'Data 5',status:'running',tags:'mysql;lab'}, {type:'qemu',vmid:206,node:'pve',name:'offline',status:'stopped'})");
+    doc.querySelector('nav [data-view=run-scripts]').click();await f.settle();
+    assert.ok(doc.querySelector('[data-run-target="pve:206"]').disabled);
+    const search=doc.querySelector('[data-run-target-search]');
+    search.value='mysql 205';search.dispatchEvent(new w.Event('input'));
+    search.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter'}));
+    assert.equal(doc.activeElement.dataset.runTarget,'pve:205');
+    search.value='test';search.dispatchEvent(new w.Event('input'));
+    assert.match(doc.querySelector('[data-selection-count]').textContent,/1 selected.*1 hidden/);
+    doc.querySelector('[data-run-target="pve:201"]').click();
+    w.eval("state.resources.find(g=>g.vmid===205).name='replacement';render()");
+    assert.equal(doc.querySelector('[data-selection-count]').textContent,'1 selected');
+    const filter=doc.querySelector('[data-run-target-filter]');
+    filter.value='selected';filter.dispatchEvent(new w.Event('change'));
+    doc.querySelector('[data-clear-targets]').click();
+    assert.equal(filter.value,'');assert.ok(doc.querySelector('[data-choose-run-scripts]').disabled);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+function domainCatalog(f){
+  const dc={id:'windows-domain-controller',name:'Promote controller',platform:'windows',builtin:true,kind:'ansible',
+    parameters:{domain_name:'Domain',dsrm_password:'Restore password'},
+    input_types:{domain_name:{type:'dns_domain'},dsrm_password:{type:'password'}}};
+  const join={...dc,id:'windows-domain-member',name:'Join a Windows domain',
+    parameters:{domain_name:'Domain',join_user:'Join account',join_password:'Join password'},
+    input_types:{domain_name:{type:'dns_domain'},join_user:{type:'domain_user'},join_password:{type:'password'}}};
+  const helper={id:'example-win-join',platform:'windows',name:'Desktop helper',kind:'ansible',example:true,
+    parameters:{domain:'Domain name'},body:'- name: Prepare desktop script'};
+  f.records.tasks.push(dc,join,helper);
+}
+
+test('a domain step survives a change to batch size and blocks an incompatible build',async()=>{
+  const f=await fixture({},true),doc=f.w.document;
+  try{
+    domainCatalog(f);await f.build('windows');
+    const form=doc.querySelector('#simple-form'),next=doc.querySelector('#simple-next');
+    form.elements.password.value='Setup-Guest#12345';next.click();await f.settle();
+    form.querySelector('[data-section=scripts]').click();
+    form.querySelector('[data-add-catalog=windows-domain-controller]').click();
+    form.querySelector('[data-task-input=domain_name]').value='lab.example.test';
+    form.querySelector('[data-task-input=dsrm_password]').value='Restore-Guest#12345';
+    doc.querySelector('#simple-back').click();
+    form.elements.count.value='2';next.click();await f.settle();
+    assert.equal(form.querySelector('[data-task-input=domain_name]').value,'lab.example.test');
+    assert.match(doc.querySelector('#simple-error').textContent,/single working VM/);
+    next.click();await f.settle();
+    assert.ok(!f.calls.some(([url])=>url==='/api/simple/plan'));
+    form.querySelector('[data-task-action=remove]').click();
+    assert.equal(doc.querySelector('#simple-error').textContent,'');
+    next.click();await f.settle();
+    assert.deepEqual(f.calls.find(([url])=>url==='/api/simple/plan')[1].tasks,[]);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('lab installation keeps custom media, filters out guest tools and preserves a matching edition',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const custom={id:'local:iso/custom.iso',label:'custom.iso'},$=q=>doc.querySelector('#lab-fields '+q);
+  const pack={id:'test',name:'Custom media',machines:[{key:'files',os:'windows',source:{kind:'iso',hint:custom.label},
+    tasks:[],editable_tasks:[{example_id:'example-win-join'}],secret_inputs:[]}]};
+  let lookups=0,tools=true;
+  w.fetch=async(url,opts)=>{
+    if(url==='/api/simple/labs/packs/test')return {ok:true,json:async()=>pack};
+    const response=await fetch(url,opts);
+    if(url==='/api/simple/options'){
+      const {destinations:[dest]}=await response.json();
+      dest.isos.push(custom,{id:dest.agent_iso,label:'virtio.iso'});
+      if(!tools)dest.driver_isos=[];
+    }
+    if(url==='/api/simple/editions'){
+      lookups++;
+      (await response.json()).editions.push({index:6,name:'Core',label:'Core',desktop:false});
+    }
+    return response;
+  };
+  try{
+    await w.eval('openSavedPack("test")');await f.settle();
+    const browse=$('[data-browse-media]'),source=$('[name=source]');
+    assert.ok(browse.checked);assert.equal(source.value,custom.id);
+    assert.doesNotMatch(source.textContent,/virtio/);
+    assert.doesNotMatch($('[name=edition]').textContent,/Core/);
+    assert.equal($('[name=edition]').value,'7');
+    browse.click();
+    assert.equal(source.value,'');assert.equal($('[name=edition]').value,'');
+    assert.doesNotMatch(source.textContent,/custom/);
+    source.value='local:iso/server.iso';source.dispatchEvent(new w.Event('change'));await f.settle();
+    browse.click();browse.click();await f.settle();
+    assert.equal(source.value,'local:iso/server.iso');assert.equal($('[name=edition]').value,'7');
+    assert.equal(lookups,2);
+    tools=false;await w.eval('openSavedPack("test")');await f.settle();
+    assert.ok($('.lab-location').open);assert.ok($('.lab-location a[href="/#media"]'));
+    let copy;
+    w.openLabDesigner=id=>{copy=id};
+    $('input[type=password]').value='Example#123456';
+    w.confirm=()=>false;
+    doc.querySelector('#lab-steps button').click();await f.settle();assert.equal(copy,undefined);
+    w.confirm=()=>true;
+    doc.querySelector('#lab-steps button').click();await f.settle();assert.equal(copy,pack.id);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Windows setup flags missing guest tools before a build is reviewed',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  w.fetch=async(url,opts)=>{
+    const response=await fetch(url,opts);
+    if(url==='/api/simple/options')Object.assign((await response.json()).destinations[0],{agent_iso:'',driver_isos:[]});
+    return response;
+  };
+  try{
+    await f.build('windows');
+    const installation=doc.querySelector('#installation-details');
+    assert.ok(installation.open);assert.ok(installation.querySelector('a[href="/#media"]'));
+    doc.querySelector('#simple-form').elements.password.value='Build-Guest#123456';
+    installation.open=false;
+    doc.querySelector('#simple-quick').click();await f.settle();
+    assert.ok(installation.open);assert.match(doc.querySelector('#simple-error').textContent,/VirtIO/);
+    assert.ok(!f.calls.some(([url])=>url==='/api/simple/plan'));
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Windows setup waits for the user to choose when no installer is labelled',async()=>{
+  const f=await fixture({},true),{w}=f,fetch=w.fetch,doc=w.document;
+  let lookups=0;
+  w.fetch=async(url,opts)=>{
+    const response=await fetch(url,opts);
+    if(url==='/api/simple/options'){
+      (await response.json()).destinations[0].isos=[{id:'local:iso/other.iso',label:'other.iso'}];
+    }
+    if(url==='/api/simple/editions')lookups++;
+    return response;
+  };
+  try{
+    await f.build('windows');
+    const fields=doc.querySelector('#simple-form').elements;
+    assert.equal(fields.source.value,'');assert.equal(lookups,0);
+    assert.ok(doc.querySelector('#simple-quick').disabled);
+    fields.source.value='local:iso/other.iso';fields.source.dispatchEvent(new w.Event('change'));await f.settle();
+    assert.equal(lookups,1);assert.equal(fields.edition.value,'7');
+    assert.equal(doc.querySelector('#simple-quick').disabled,false);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('domain starter saves a portable design, shares the installer and reviews fresh logins separately',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch,posted=[];
+  const $=q=>doc.querySelector(q), change=el=>el.dispatchEvent(new w.Event('change',{bubbles:true}));
+  const json=value=>({ok:true,json:async()=>value});
+  domainCatalog(f);
+  w.fetch=async(url,opts={})=>{
+    const data=opts.body&&JSON.parse(opts.body);
+    if(data)posted.push([url,data]);
+    if(url==='/api/simple/labs/packs'){
+      if(!data)return json([]);
+      return json({...data,id:'pack',machines:data.machines.map((m,i)=>{
+        const key=i?'join_password':'dsrm_password';
+        return {...m,...(i?{dns_sources:['alpha']}:{}),secret_inputs:[{key,label:key}],
+          tasks:m.tasks.map(t=>({run:t.id,version:1,with:{...t.params,[key]:{prompt:key}}}))};
+      })});
+    }
+    if(url==='/api/simple/labs/plan')return json({id:'review',name:'Study',dangerous:true,
+      machines:Object.entries(data.bindings).map(([key,values],i)=>({key,after:i?['alpha']:[],plan:{
+        machines:[{name:values.name,node:'pve',vmid:202+i,memory:4096,cores:2,disk:64,storage:'disks',bridge:'vmbr0'}],
+        tasks:[{name:i?'Join domain':'Create domain',params:{domain_name:'study.example.test'}}],
+        notes:[],edition:'Server Standard',remote_access:'HTTPS WinRM',dns_from:values.dns_from}}))});
+    if(url==='/api/simple/labs/run')return json({id:'review',pack_id:'pack',name:'Study',status:'queued',
+      machines:['alpha','beta'].map((key,i)=>({key,name:key,status:i?'pending':'queued',after:i?['alpha']:[],vmid:202+i,node:'pve'}))});
+    return fetch(url,opts);
+  };
+  try{
+    $('nav [data-view=create]').click();await f.settle();
+    $('[data-domain-lab]').click();await f.settle();
+    const form=$('#lab-form'),field=name=>form.elements.namedItem(name);
+    assert.equal(doc.activeElement,field('domain_name'));
+    assert.equal(field('join_mode').value,'desktop');assert.equal(field('join_user').disabled,true);
+    assert.ok(!form.querySelector('input[type=password]'));
+    field('controller').value='alpha';field('member').value='ALPHA';
+    $('#lab-setup').click();await f.settle();
+    assert.match(field('member').validationMessage,/different name/);assert.equal(posted.length,0);
+    field('member').value='beta';field('member').dispatchEvent(new w.Event('input',{bubbles:true}));
+    field('lab_name').value='Study';field('domain_name').value='study.example.test';
+    field('join_mode').value='automatic';change(field('join_mode'));
+    field('join_user').value='LabJoin';
+    $('#lab-setup').click();await f.settle();
+    const saved=posted[0][1];
+    assert.equal(saved.name,'Study');assert.deepEqual(saved.machines.map(m=>m.after),[[],['alpha']]);
+    assert.deepEqual(saved.machines[0].tasks,[{id:'windows-domain-controller',params:{domain_name:'study.example.test'}}]);
+    assert.deepEqual(saved.machines[1].tasks,[{id:'windows-domain-member',params:{domain_name:'study.example.test',join_user:'LabJoin'}}]);
+    assert.doesNotMatch(JSON.stringify(saved),/password|iso\/server|edition_identity/);
+    assert.ok($('#lab-share-install').checked);
+    assert.equal(form.querySelectorAll('[name=edition]').length,1);
+    assert.equal(posted.filter(([url])=>url==='/api/simple/editions').length,1);
+    assert.match($('#lab-missing').textContent,/4 fields/);
+    $('#lab-missing').click();assert.equal(doc.activeElement,form.querySelector('input[type=password]'));
+    $('#lab-share-install').click();await f.settle();
+    assert.equal(form.querySelectorAll('[name=edition]').length,2);
+    $('#lab-share-install').click();await f.settle();
+    assert.equal(field('dns_from').value,'');field('dns_from').value='alpha';
+    async function review(prefix){
+      [...form.querySelectorAll('input[type=password]')].forEach((el,i)=>el.value=prefix+'-Fixture#1234-'+i);
+      $('#lab-next').click();await f.settle();
+      assert.ok(form.querySelector('.lab-review-summary'),$('#lab-error').textContent);
+    }
+    await review('Initial');
+    const request=posted.find(([url])=>url==='/api/simple/labs/plan')[1];
+    assert.equal(request.bindings.beta.dns_from,'alpha');
+    assert.equal(request.bindings.alpha.edition_identity,'media-v1');
+    assert.equal(request.bindings.beta.edition_identity,'media-v1');
+    assert.deepEqual(request.secrets,{alpha:{password:'Initial-Fixture#1234-0',inputs:{dsrm_password:'Initial-Fixture#1234-1'}},
+      beta:{password:'Initial-Fixture#1234-2',inputs:{join_password:'Initial-Fixture#1234-3'}}});
+    assert.doesNotMatch(form.innerHTML,/Initial-Fixture/);
+    assert.match(form.textContent,/verified IPv4 address/);assert.match(form.textContent,/4 vCPU.*8 GiB RAM.*128 GiB/);
+    field('confirmed').click();$('#lab-next').click();assert.match($('#lab-error').textContent,/approve/);
+    $('#lab-edit').click();await f.settle();
+    assert.equal(field('dns_from').value,'alpha');
+    assert.ok([...form.querySelectorAll('input[type=password]')].every(input=>!input.value));
+    await review('Replacement');
+    assert.ok(!field('confirmed').checked&&!field('risk_confirmed').checked);
+    field('confirmed').click();field('risk_confirmed').click();
+    $('#lab-next').click();$('#lab-next').click();await f.settle();
+    assert.deepEqual(posted.filter(([url])=>url==='/api/simple/labs/run'),[
+      ['/api/simple/labs/run',{plan_id:'review',confirmed:true,risk_confirmed:true}]]);
+    assert.ok($('#lab-run'));assert.match($('#lab-run').textContent,/Updates automatically/);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('copying a catalog script in place keeps its defaults and never updates the source',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch,$=q=>doc.querySelector(q);
+  const body="- ansible.windows.win_file:\n    path: 'C:/{{ proxmate_inputs.folder }}'\n    state: directory";
+  const item={id:'tools',name:'Tools',platform:'windows',kind:'ansible',body,
+    parameters:{folder:'Folder name'},defaults:{folder:'LabTools'},input_types:{folder:{type:'text'}}};
+  f.records.tasks.push(item,{...item,id:'example-tools',example:true,builtin:true},
+    {...item,id:'special',builtin:true},{...item,id:'private',input_types:{folder:{type:'password'}}});
+  const saves=[];
+  w.fetch=async(url,opts={})=>{
+    if(url==='/api/manage/tasks/check')return {ok:true,json:async()=>({valid:true})};
+    if(url==='/api/manage/tasks'&&opts.body){
+      const data=JSON.parse(opts.body);
+      saves.push(data);
+      return {ok:true,json:async()=>({...data,id:'new-copy'})};
+    }
+    return fetch(url,opts);
+  };
+  try{
+    await f.build('windows');
+    $('#simple-form').elements.password.value='Build-Guest#1234';
+    $('#simple-next').click();await f.settle();$('[data-section=scripts]').click();
+    $('.script-catalog-drawer').open=true;
+    assert.equal($('[data-copy-script=special]'),null);
+    assert.equal($('[data-copy-script=private]'),null);
+    $('[data-copy-script=example-tools]').click();
+    const form=$('#manage-form');
+    assert.equal(form.elements.body.value,body);assert.equal(form.elements.name.value,'Tools (copy)');
+    $('#manage-close').click();await f.settle();
+    assert.equal(saves.length,0);assert.equal($('[data-script-step]'),null);
+    $('[data-copy-script=tools]').click();
+    assert.equal(form.querySelector('[data-field=value]').value,'LabTools');
+    assert.equal(form.querySelector('[data-field=label]').value,'Folder name');
+    form.querySelector('[data-field=value]').value='Custom';
+    form.requestSubmit();await f.settle();
+    assert.equal(saves.length,1);
+    assert.equal(Object.hasOwn(saves[0],'id'),false);
+    assert.equal(saves[0].body,body);assert.equal(saves[0].defaults.folder,'Custom');
+    assert.equal(item.defaults.folder,'LabTools');
+    assert.equal($('[data-task-input=folder]').value,'Custom');
+    assert.ok($('[data-add-catalog=new-copy]'));assert.ok($('[data-add-catalog=tools]'));
+    assert.ok(!f.calls.some(([url])=>url==='/api/simple/plan'||url==='/api/simple/run'));
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('write an Ansible step inline, reuse it with separate inputs and continue in the full designer',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  domainCatalog(f);
+  let draft,saved;
+  const json=value=>({ok:true,json:async()=>value});
+  const $=q=>doc.querySelector(q),edit=(input,value)=>{
+    input.value=value;input.dispatchEvent(new w.Event('input',{bubbles:true}));
+  };
+  w.fetch=async(url,opts={})=>{
+    if(url==='/api/manage/tasks/check')return json({valid:true});
+    if(url==='/api/manage/tasks'&&opts.body){
+      saved={...JSON.parse(opts.body),id:'folder'};return json(saved);
+    }
+    if(url==='/api/simple/labs/packs'){
+      if(!opts.body)return json([]);
+      draft=JSON.parse(opts.body);return json({name:draft.name,id:'lab-copy'});
+    }
+    return fetch(url,opts);
+  };
+  try{
+    $('nav [data-view=labs]').click();await f.settle();
+    $('[data-domain-lab]').click();await f.settle();
+    const dc=$('[data-domain-machine=controller]'),member=$('[data-domain-machine=member]');
+    assert.ok(!dc.querySelector('[data-add-catalog=windows-domain-member]'));
+    const open=area=>area.querySelector('.script-catalog-drawer').open=true;
+    open(dc);dc.querySelector('[data-write-script]').click();
+    const form=$('#manage-form');
+    assert.equal(form.elements.platform.value,'windows');assert.ok(form.elements.platform.disabled);
+    assert.equal(form.elements.kind.value,'ansible');assert.equal($('#manage-submit').textContent,'Save & add');
+    form.elements.name.value='Training folder';
+    edit(form.elements.body,'- debug: {msg: "{{ proxmate_inputs.secret_token }}"}');
+    assert.ok($('[data-detect-inputs]').hidden);
+    assert.match($('[data-input-suggestion]').textContent,/visible in reviews/);
+    edit(form.elements.body,'- ansible.windows.win_file:\n    path: "C:/{{ proxmate_inputs.folder_name }}"\n    state: directory');
+    $('[data-detect-inputs]').click();
+    assert.equal(form.querySelector('[data-field=label]').value,'Folder name');
+    assert.equal(doc.activeElement,form.querySelector('[data-field=label]'));
+    edit(form.querySelector('[data-field=value]'),'Tools');
+    form.requestSubmit();await f.settle();
+    assert.ok(!$('#manage-dialog').open,$('#manage-error').textContent);
+    assert.deepEqual(saved.parameters,{folder_name:'Folder name'});
+    const first=dc.querySelector('[data-task-input=folder_name]');
+    assert.equal(first.value,'Tools');edit(first,'Admin');
+    open(member);
+    const search=member.querySelector('[data-script-search]');
+    edit(search,'folder_name');
+    search.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    const second=member.querySelector('[data-task-input=folder_name]');
+    assert.equal(second.value,'Tools');edit(second,'Client');
+    assert.equal(first.value,'Admin');
+    $('#domain-advanced').click();await f.settle();
+    assert.equal(doc.querySelectorAll('[data-choose-role]').length,2);
+    assert.ok(!$('#lab-fields input[type=password]'));
+    const backEdge=$('#design-machines [data-dependency]');
+    backEdge.click();
+    assert.ok(!backEdge.checked);assert.match($('#lab-error').textContent,/wait for each other/);
+    $('#lab-next').click();await f.settle();
+    assert.equal($('#lab-title').textContent,'Lab saved',$('#lab-error').textContent);
+    assert.deepEqual(draft.machines.map(m=>m.tasks.map(t=>t.id)),
+      [['windows-domain-controller','folder'],['example-win-join','folder']]);
+    assert.deepEqual(draft.machines.map(m=>m.tasks[1].params.folder_name),['Admin','Client']);
+    assert.deepEqual(draft.machines[1].after,['dc01']);
+    assert.ok(!f.calls.some(([url])=>url==='/api/simple/labs/plan'||url==='/api/simple/labs/run'));
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
 
 test('guest credentials filter VM connections, preserve focus and show verification after rotation',async()=>{
   const f=await fixture({},true),{w}=f,doc=w.document;
@@ -1416,6 +2087,25 @@ test('WinRM inspection shows guest commands and requires a separate enable actio
     assert.equal(form.querySelector('#manage-submit').textContent,'Enable HTTPS WinRM');
     form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await f.settle();
     assert.equal(enables,1);assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('notifications get their own space outside the scrolling review and confirmation footer',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    const styles=doc.createElement('style');
+    styles.textContent=fs.readFileSync('static/style.css','utf8');
+    doc.head.append(styles);
+    w.eval("labStep('Review','<p>Confirm these power changes</p>','Start','',()=>{})");
+    w.eval("showToast('Backup finished',{kind:'success',jobId:'backup'})");
+    const host=doc.querySelector('#toasts');
+    assert.equal(host.previousElementSibling,doc.querySelector('#lab-form .modal-head'));
+    assert.equal(host.nextElementSibling,doc.querySelector('#lab-fields'));
+    assert.equal(w.getComputedStyle(host).position,'static');
+    assert.equal(host.querySelector('button').type,'button');
+    doc.querySelector('#lab-close').click();await f.settle();
+    assert.equal(host.parentElement,doc.body);
+    assert.equal(w.getComputedStyle(host).position,'fixed');
   }finally{f.close()}
 });
 
@@ -1693,6 +2383,14 @@ test('a saved build asks for fresh credentials and reviews before it queues',asy
     assert.deepEqual(f.calls.find(([url])=>url==='/api/simple/plan')[1],{
       name:'win-copy',password:'Fresh-Password#123',reuse:{recipe_id:'saved'}});
     assert.equal(f.calls.some(([url])=>url==='/api/simple/run'),false);
+    fields.confirmed.checked=true;
+    doc.querySelector('#manage-back').click();await f.settle();
+    assert.equal(fields.name.value,'win-copy');assert.equal(fields.password.value,'');
+    fields.name.value='edited-vm';fields.password.value='Changed-Password#123';
+    doc.querySelector('#manage-submit').click();await f.settle();
+    assert.ok(!fields.confirmed.checked&&fields.confirmed.required);
+    doc.querySelector('#manage-submit').click();await f.settle();
+    assert.ok(!f.calls.some(([url])=>url==='/api/simple/run'));
     fields.confirmed.checked=true;doc.querySelector('#manage-submit').click();await f.settle();
     assert.equal(f.calls.filter(([url])=>url==='/api/simple/run').length,1);
     assert.deepEqual(f.errors,[]);
@@ -1893,6 +2591,124 @@ test('import inspects scripts, maps local media and secrets, then confirms one f
   }finally{f.close()}
 });
 
+test('lab power preview preserves order, requires confirmation and ignores stale or mismatched deployments',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const run={name:'Small lab',id:'sample',created:1,status:'succeeded',server_id:f.server.id,
+    machines:['db','tools','web'].map((key,i)=>({key,name:key,node:'pve',vmid:201+i,after:[],status:'succeeded',
+      mode:i===1?'existing':'create',owned:i!==1,job_id:'job-'+i}))};
+  const path='/api/simple/labs/runs/sample',submissions=[];
+  let mode='stale',complete;
+  w.fetch=async(url,opts)=>{
+    if(url===path)return {ok:true,json:async()=>structuredClone(run)};
+    if(url===path+'/power/plan'){
+      assert.equal(opts.headers['X-Proxmate-Server'],f.server.id);
+      const {operation}=JSON.parse(opts.body);
+      const machines=run.machines.map((m,i)=>({...m,status:i===0?'running':'stopped',
+        action:i===1?'existing':mode==='idle'||((i===0)===(operation==='start'))?'unchanged':operation}));
+      if(operation==='shutdown')machines.reverse();
+      const plan={id:mode==='idle'?null:'power-1',run_id:mode==='mismatch'?'other':run.id,
+        server_id:f.server.id,name:run.name,operation,machines};
+      if(mode==='stale')return new Promise(resolve=>{complete=()=>resolve({ok:true,json:async()=>plan})});
+      return {ok:true,json:async()=>plan};
+    }
+    if(url===path+'/power/run'){
+      submissions.push(JSON.parse(opts.body));
+      return {ok:true,json:async()=>({id:'power-1',url:'/api/jobs/power-1'})};
+    }
+    if(url==='/api/jobs/power-1')return {ok:true,json:async()=>({id:'power-1',action:'lab-power',operation:'shutdown',
+      target:{name:run.name},status:'queued',log:'Queued lab power changes'})};
+    return fetch(url,opts);
+  };
+  try{
+    const click=async selector=>{doc.querySelector(selector).click();await f.settle()};
+    const next=()=>click('#lab-next');
+    await w.eval("openLabRun('sample')");
+    await click('[data-power=start]');await next();
+    complete();await f.settle();
+    assert.ok(doc.querySelector('#lab-run'));
+    mode='mismatch';
+    await click('[data-power=start]');
+    assert.match(doc.querySelector('#lab-error').textContent,/deployment or server changed/);
+    await next();
+    mode='idle';await click('[data-power=start]');
+    assert.match(doc.querySelector('#lab-fields').textContent,/No changes needed/);
+    assert.equal(doc.querySelector('#lab-fields input'),null);
+    await next();
+    mode='normal';
+    await click('[data-power=start]');
+    assert.equal(doc.querySelector('#lab-next').textContent,'Start 1 VM');
+    assert.match(doc.querySelector('.lab-power-review').textContent,/Existing VM · untouched/);
+    await click('[data-power-back]');
+    await click('[data-power=shutdown]');
+    assert.equal(doc.querySelector('#lab-next').textContent,'Shut down 1 VM');
+    assert.deepEqual([...doc.querySelectorAll('.lab-power-review li strong')].map(s=>s.textContent),['web','tools','db']);
+    await next();
+    assert.match(doc.querySelector('#lab-error').textContent,/Confirm the listed power/);
+    assert.deepEqual(submissions,[]);
+    await click('#lab-fields input[name=confirmed]');await next();
+    assert.deepEqual(submissions,[{plan_id:'power-1',confirmed:true}]);
+    assert.equal(doc.querySelector('#lab-dialog').open,false);
+    assert.equal(doc.querySelector('#job-log').dataset.job,'power-1');
+    assert.equal(w.location.hash,'#jobs');
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('deployment checks are explicit, bound to the selected run and invalidate stale console links',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const run={name:'Small lab',id:'sample',created:1,status:'succeeded',server_id:f.server.id,
+    machines:['web','tools','client'].map((key,i)=>({key,name:key,node:'pve',vmid:201+i,after:[],status:'succeeded',
+      mode:i===1?'existing':'create',owned:i!==1,job_id:'job-'+i}))};
+  const path='/api/simple/labs/runs/sample',consoleUrl=path+'/console?job_id=job-1';
+  const preview={id:run.id,server_id:f.server.id,checked_at:2,machines:[
+    {key:'web',identity:'matched',power:'stopped',verified_at:1,credential_use:'shared',cleanup:'review'},
+    {key:'tools',identity:'matched',power:'running',cleanup:'existing',current_name:'old-<tools>',console_url:consoleUrl},
+    {key:'client',identity:'changed',cleanup:'unverified'}]};
+  let probes=0,pending;
+  w.fetch=async(url,opts)=>{
+    if(url==='/api/activity')return activityResponse([{...run.machines[0],id:'job-0',action:'simple',created:1,server_id:f.server.id,lab_run_id:'sample'}]);
+    if(url===path)return {ok:true,json:async()=>structuredClone(run)};
+    if(url===path+'/inspect'){
+      assert.equal(opts.method,'POST');assert.equal(opts.headers['X-Proxmate-Server'],f.server.id);
+      assert.deepEqual(JSON.parse(opts.body),{});
+      probes++;
+      if(probes===1)return {ok:false,status:502,json:async()=>({error:'Host unavailable'})};
+      if(probes===3)return new Promise(resolve=>{pending=()=>resolve({ok:true,json:async()=>preview})});
+      return {ok:true,json:async()=>preview};
+    }
+    return fetch(url,opts);
+  };
+  try{
+    await w.eval('refresh()');
+    doc.querySelector('nav [data-view=jobs]').click();
+    doc.querySelector('[data-activity-lab]').click();await f.settle();
+    assert.equal(probes,0);
+    const check=()=>doc.querySelector('#lab-check-machines').click();
+    check();await f.settle();assert.match(doc.querySelector('#lab-run').textContent,/Host unavailable/);
+    check();await f.settle();
+    const panel=doc.querySelector('#lab-run');
+    assert.match(panel.textContent,/Shared login/);
+    assert.match(panel.textContent,/Last verified/);
+    assert.match(panel.textContent,/Identity changed/);
+    assert.match(panel.textContent,/1 for manual review/);
+    assert.match(panel.textContent,/Keep existing VM/);
+    assert.match(panel.textContent,/Current name · old-<tools>/);
+    assert.equal(panel.querySelector('tools'),null);
+    assert.equal(panel.querySelector('a').getAttribute('href'),consoleUrl);
+    assert.equal(panel.querySelectorAll('a').length,1);
+    assert.doesNotMatch(panel.textContent,/Host unavailable/);
+    run.machines[1].status='failed';run.status='failed';
+    doc.querySelector('#lab-next').click();await f.settle();
+    assert.equal(panel.querySelector('a'),null);
+    check();await f.settle();
+    doc.querySelector('#lab-close').click();
+    await w.eval("openLabRun('sample')");
+    pending();await f.settle();
+    assert.equal(doc.querySelector('#lab-run a'),null);
+    assert.equal(probes,3);assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
 test('reopening a saved lab handles optional manifest fields, stale dialogs and names on the destination',async()=>{
   const f=await fixture({},true),{w}=f,doc=w.document,original=w.fetch;
   const machines=[{key:'longmachinex-01',os:'ubuntu',source:{kind:'cloud'},secret_inputs:[]},
@@ -1908,7 +2724,7 @@ test('reopening a saved lab handles optional manifest fields, stale dialogs and 
     w.eval("jobs=[{status:'waiting',target:{name:'longmachi-01'}}]");
     doc.querySelector('nav [data-view=labs]').click();await f.settle();
     const shelf=doc.querySelector('#lab-packs');
-    assert.match(shelf.textContent,/Saved pack.*2 roles/);
+    assert.match(shelf.textContent,/Saved pack.*2 machines/);
     assert.equal(shelf.querySelector('a').getAttribute('href'),'/api/simple/labs/packs/portable/export');
     shelf.querySelector('button').click();await f.settle();
     doc.querySelector('#lab-close').click();doc.querySelector('#lab-import').click();
@@ -2097,6 +2913,31 @@ test('Labs lists support retries and filters, and saved packs retain frozen step
       {key:'files',os:'ubuntu',source:{kind:'cloud'},settings:{cores:4},after:[],base_pack_id:'original',base_role:'files',tasks:[{original:0,params:{folder:'Fresh'}}]},
       {key:'Windows-seed',os:'windows',source:{kind:'iso'},settings:{},after:['files'],base_recipe_id:'recipe',tasks:[{original:0,params:{}}]}]});
     assert.equal(f.calls.some(([url])=>url==='/api/simple/labs/run'),false);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Create machine filters large template and saved build lists independently',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const templates=Array.from({length:8},(_,i)=>({type:'qemu',node:'pve',vmid:701+i,
+    name:'windows-'+i,template:1,tags:i===4?'development':'prod'}));
+  const builds=templates.map((m,i)=>({os:'windows',name:'Build '+i,id:String(i),edition:'Standard'}));
+  w.fetch=(url,opts)=>url==='/api/simple/recipes'?Promise.resolve({ok:true,json:async()=>builds}):fetch(url,opts);
+  try{
+    w.eval('state.resources.push(...'+JSON.stringify(templates)+')');
+    doc.querySelector('nav [data-view=create]').click();await f.settle();
+    const matches=(area,query)=>{
+      const list=doc.querySelector(area),field=list.querySelector('input[type=search]');
+      field.value=query;field.dispatchEvent(new w.Event('input',{bubbles:true}));
+      return [...list.querySelectorAll('.saved-build:not([hidden])')];
+    };
+    assert.equal(matches('.template-shelf','dev 705')[0].querySelector('button').dataset.cloneTemplate,'705');
+    assert.match(matches('#saved-builds','standard 5')[0].textContent,/Build 5/);
+    assert.equal(matches('#saved-builds','unknown').length,0);
+    assert.equal(doc.querySelector('#saved-builds [role=status]').hidden,false);
+    assert.equal(doc.querySelectorAll('.template-shelf .saved-build:not([hidden])').length,1);
+    assert.equal(matches('.template-shelf','').length,templates.length);
+    assert.equal(matches('#saved-builds','').length,builds.length);
     assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });

@@ -10,7 +10,7 @@ Proxmate is a self-hosted dashboard for the jobs you repeat in a Proxmox VE home
 
 - **Build a machine the way you like it.** Run an unattended Windows Server install with Chocolatey packages and WinRM, or bring up Ubuntu Server LTS, Debian or Rocky Linux with packages and SSH ready. When you have a base worth keeping, prepare a reusable template and clone it.
 - **Look after the machines you already have.** Inventory discovers guests across your nodes. Select one or several, pick an Ansible task, PowerShell script or shell script for their platform, and fill in its inputs. Proxmate uses saved guest logins and tracks each run in Activity.
-- **Rebuild an entire test lab.** Define a domain controller and an application server, choose which one starts first, and give each its own setup steps. Export the lab and its custom scripts together. On another cluster, choose local media, placement and credentials before deploying.
+- **Rebuild an entire test lab.** Start with **Windows domain lab** for a controller and member, or design your own machines, choose which one starts first, and give each its own setup steps. Export the lab and its custom scripts together. On another cluster, choose local media, placement and credentials before deploying.
 - **Keep the work you put into the dashboard.** Dashboard backup in v0.7.0 and later can recover scripts, labs, credentials and job history from one passphrase-encrypted file. A portable export lets you take selected definitions to a different cluster. [Backup and restore guide](docs/dashboard-backups.md)
 
 Proxmate runs on your LAN with a local administrator login. If you prefer to automate from a terminal or coding agent, the HTTP API lets you discover available media, review a build and follow its job through completion. [API examples](#api) · [Provisioning guide for agents](static/llms.txt)
@@ -27,11 +27,11 @@ curl -fsSL https://github.com/rootisgod/proxmate/releases/latest/download/instal
 
 When setup finishes, open the printed dashboard URL and run the printed `pct exec` command to read your generated password. In **Server settings**, enter the Proxmox URL and realm-qualified account, select **Test connection**, then **Save & connect**. Check **Inventory** for your guests.
 
-The installer downloads the matching Compose file and release image. If the registry pull fails, it downloads and checks the same image from GitHub Releases. For a preview, append `--plan` to the command. If setup stops after creating the CT, use the printed retry command for that CT. [Inspect the installer source](scripts/install-proxmox-lxc.sh) ? [Custom storage, networking and manual installation](docs/install-proxmox-lxc.md)
+The installer downloads the matching Compose file and release image. If the registry pull fails, it downloads and checks the same image from GitHub Releases. For a preview, append `--plan` to the command. If setup stops after creating the CT, use the printed retry command for that CT. [Inspect the installer source](scripts/install-proxmox-lxc.sh) · [Custom storage, networking and manual installation](docs/install-proxmox-lxc.md)
 
 ## Update an existing install
 
-**Open the existing Proxmate LXC's Console** in Proxmox and sign in as root. Running the installer on the node again would create another LXC. Before upgrading, pause recurring schedules and backup policies, allow jobs in **Activity** to finish, and back up the CT and any separately mounted data. With v0.7.0 or later, you can also download a **Complete dashboard** backup from **Resources ? Backup & restore**.
+**Open the existing Proxmate LXC's Console** in Proxmox and sign in as root. Running the installer on the node again would create another LXC. Before upgrading, pause recurring schedules and backup policies, allow jobs in **Activity** to finish, and back up the CT and any separately mounted data. With v0.7.0 or later, you can also download a **Complete dashboard** backup from **Resources → Backup & restore**.
 
 Paste this command in the CT. It also upgrades installations created with v0.6.0.
 
@@ -43,7 +43,7 @@ The updater checks the installed image, stages the latest stable release and che
 
 **If startup fails**, use `cd /opt/proxmate && docker compose logs --tail=100 proxmate`. The previous release file is saved as `compose.previous.yaml`. If the release notes confirm data compatibility, run `cp -p compose.previous.yaml compose.yaml && docker compose up -d --wait` from that directory. If compatibility is unknown or a migration requires older data, restore the pre-update CT backup and its matching data and encryption key. [Recovery guide](docs/dashboard-backups.md)
 
-**Other installations.** A Linux Docker host using the release layout in `/opt/proxmate` can run the same updater as root. For a source checkout, back up the installation, wait for idle Activity and run `git pull --ff-only && docker compose up -d --build --wait` from the branch you track. [Release notes](https://github.com/rootisgod/proxmate/releases) ? [Project status](STATUS.md) ? [Roadmap](PLAN.md#future-features)
+**Other installations.** A Linux Docker host using the release layout in `/opt/proxmate` can run the same updater as root. For a source checkout, back up the installation, wait for idle Activity and run `git pull --ff-only && docker compose up -d --build --wait` from the branch you track. [Release notes](https://github.com/rootisgod/proxmate/releases) · [Project status](STATUS.md) · [Roadmap](PLAN.md#future-features)
 
 ## Dashboard tour
 
@@ -51,15 +51,15 @@ These screenshots show the current source build with example homelab data.
 
 **Inventory.** Here, the DNS and monitoring VMs are selected for the same script run. You can see their host nodes, power state and allocated resources before you act.
 
-![Inventory showing six VMs on two nodes, with home-dns and monitoring selected and the Run script button showing two targets.](docs/screenshots/inventory.png)
+![Dark Inventory showing six VMs, CPU, RAM and VM storage usage, with home-dns and monitoring selected for Run script.](docs/screenshots/inventory.png)
 
 **Script library.** This Windows Ansible task creates a folder. Expand its source to see exactly what it runs and the default folder name, then run it on a guest, use it in a lab, or save your own copy.
 
 ![Script library in dark mode showing the Windows tools-folder task, its LabTools default, the Ansible source and a PowerShell starter script.](docs/screenshots/script-library.png)
 
-**Lab designer.** In this Windows lab, `apps01` starts after `dc01`. Its saved process enables IIS, installs Chocolatey, then installs 7-Zip. Edit a copy to try a different setup while keeping the original lab available.
+**Windows domain lab.** Start in **Create machine** or **Labs**. Here, the member server `apps01` waits for `dc01` and its steps to succeed. An Ansible step creates `C:\OpsTools` on the member. With **Finish on the member** selected, an administrator completes the domain join from the desktop once DNS is ready.
 
-![Lab designer showing dc01 and apps01, the dependency between them and three ordered Windows setup steps with editable inputs.](docs/screenshots/lab-process.png)
+![Windows domain lab design showing dc01, apps01 and the Create a tools folder step with OpsTools entered.](docs/screenshots/lab-process.png)
 
 ## Back up or move a dashboard
 
@@ -87,19 +87,24 @@ Upgrade from environment-based configuration: retain the existing `.env` and `.e
 
 ### Find your workflow
 
-Choose **System**, **Light** or **Dark** in the top bar. System follows the device’s appearance. A manual choice is saved in this browser and applies to open dashboard tabs, the script editor and API documentation.
+Proxmate opens in **Dark** mode unless this browser has a saved preference. Use **Appearance** in the top bar to choose **Dark**, **Light** or **System**. System follows your device. The choice applies to open dashboard tabs, sign-in, the script editor, Help and the API reference. If you previously used the automatic default, choose **System** once to keep following your device.
 
-**Inventory** shows discovered VMs and templates. **Create machine** starts a guided build. **Script library** is the place to create, edit and inspect scripts. Open **Run scripts** to apply an ordered sequence to existing guests. The same step picker in builds and labs lets you search compatible scripts, use them more than once and set inputs for each occurrence.
+**Inventory** shows discovered VMs and templates. **Create machine** starts a guided build. **Script library** is the place to create, edit and inspect scripts. Open **Run scripts** to apply an ordered sequence to existing guests. Find running VMs by name, tag, node or ID and use **Show → Selected** to check the list. Clear the search to include all selected machines. The same step picker in builds and labs lets you search compatible scripts, use them more than once and set inputs for each occurrence.
 
 **ISO library** lists files in the Proxmate ISO folder and ISO storage available to the selected Proxmox server. Choose **Copy to Proxmox storage…** to copy a file ahead of time. Guided builds copy installers when needed. **Check installers** inspects up to one candidate per supported OS. Individual files can also be checked, including the Windows editions and their guest-tools compatibility. Start a build from the checked file to carry its node and media choices across.
 
 ### Create and share a lab
 
-Open **Labs → Create lab**. Name the lab and add a machine for each role. Choose Windows, Ubuntu, Debian or Rocky, pick an installation source, and add scripts from the library in the order they should run. For example, give a Windows machine the domain-controller task, then configure a second machine to start after it. **Save lab** puts the definition on the dashboard. You can return later to supply credentials, review the proposed VMs and deploy.
+For a Windows pair, choose **Create machine → Windows domain lab** or open the same starter in **Labs**. Enter a new forest name once. The starter prepares `dc01` and `member01` and waits for promotion and all controller scripts before starting the member. Expand **Add script** on either machine to customise it. **Edit machines & step order** opens the full designer with your choices.
 
-For an existing VM, choose how to use it. **Copy VM settings** seeds a fresh guest's definition from the recorded installation choices and setup tasks when the identity matches a Proxmate build. Other guests supply the hardware Proxmate can identify. Changes made inside the source guest since installation are outside the blueprint.
+- **Finish on the member** is the default. Proxmate puts `Join-LabDomain.ps1` on the public desktop. After the builds succeed, point the member’s DNS at the controller, run the helper as administrator and enter a join credential. Extra member scripts run before that manual step.
+- **Join automatically** takes a short domain account name. Supply its password at setup. The account must have join rights by then. Proxmate restarts the guest if needed and verifies the secure channel before running extra member scripts. Keep network DNS if it already resolves the domain. Otherwise choose **Use dc01 for DNS** to replace IPv4 DNS on the new member’s single active adapter with the controller’s verified address. Arrange a stable address for the controller separately. See the [domain lab walkthrough](static/help.html#domain-lab).
 
-**Run scripts on an existing VM** adds a guest task list to the lab. For example, a lab can create an Ubuntu server and then run a selected script on an existing Windows management VM. At deployment, select the running target and review its node, VM ID, login and tasks. Proxmate uses the VM's saved login or asks for one when missing. Running tasks on existing guests requires explicit confirmation.
+For a different layout, open **Labs → Create lab**. Name the lab and add a machine. Choose Windows, Ubuntu, Debian or Rocky, pick an installation source in **Settings & order**, then add ordered steps in **Scripts**. Use **Starts after** for dependencies. **Save lab** stores the definition. **Save & set up** also opens local setup. Matching ISO machines can share the installer, location and edition. Logins and password prompts stay separate. Check the summary and approve **Deploy lab** to start the jobs.
+
+For an existing VM, choose how to use it. **VM blueprint** seeds a fresh guest's definition from the recorded installation choices and setup tasks when the identity matches a Proxmate build. Other guests supply the hardware Proxmate can identify. Changes made inside the source guest since installation are outside the blueprint.
+
+**Existing VM** adds a guest task list to the lab. For example, a lab can create an Ubuntu server and then run a selected script on an existing Windows management VM. At deployment, select the running target and review its node, VM ID, login and tasks. Proxmate uses the VM's saved login or asks for one when missing. Running tasks on existing guests requires explicit confirmation.
 
 Add a **Saved build** to reuse its reviewed settings and frozen steps. Use **Edit a copy** on a saved pack to change the machine roles, dependencies or steps while keeping the original available.
 
@@ -107,13 +112,29 @@ Choose **Download ZIP** to share the saved lab. Each pack includes a readable `l
 
 On another dashboard, import the pack, inspect the scripts, choose local media or templates and select guest logins for that destination. Review the destination names, VM IDs and software together before you deploy. Open the lab run to follow each machine. Saved imports can be downloaded again or reviewed for another deployment. The [lab pack specification and example](static/lab-packs.md) cover the file format, supported guest tasks and execution rules.
 
+Under **Labs → Deployments → View deployment**, choose **Check machines** to see which roles still match the current VMs. A matched guest shows its power state, any current saved login verification and a console link when running. The read-only cleanup preview flags stopped lab builds for manual review. It protects existing guests, reused VM IDs, templates and credentials. Nothing is removed.
+
+For successful deployments with created VMs, choose **Start lab…** or **Shut down lab…**. Review the exact machines, confirm and follow the job in **Activity**. Startup follows prerequisite order. Shutdown reverses it and allows 120 seconds per VM without forcing a stop. Existing machines used for scripts stay untouched. Each VM must reach its power state before the next change. Check guest services separately. An error stops the remaining work. [Lab power and retry behavior](static/lab-packs.md#start-or-shut-down-a-deployment)
+
+### Check capacity and VM backups
+
+**Inventory** shows CPU and RAM use and the fullest available VM storage. Expand **Capacity** for per-node uptime and storage details. Shared stores may appear more than once. Search by name, node, ID or Proxmox tag. Sort running guests by CPU, RAM or uptime. The **Containers** tab shows read-only LXC resource use.
+
+Choose **Check backups** to scan visible storage on demand. Filter for VMs with no archive, backups older than seven days or unknown results. An incomplete scan can leave VMs unknown. Archives match by VM ID, which can be reused. Verify the archive and test recovery before relying on it.
+
+Choose **Select visible** or individual VMs. Filters keep earlier selections and show a hidden count. Choose **Back up…**, then **Review backups** to check the destination, free space and exact machines. Confirm and choose **Queue backups**. Follow each result in **Activity**, then check backups again. A VM archive is separate from a [dashboard backup](docs/dashboard-backups.md).
+
+### Find a job
+
+In **Activity**, search by machine, node, VM ID, operation or job ID. Choose **Older** or **Newer** to page through matching jobs. **In progress** counts queued, running and waiting jobs across the entire dashboard, even when you are searching. **Needs attention** includes failed, interrupted and blocked jobs. For a blocked role, open **Deployment** and inspect the prerequisite’s log. Local history remains available if the hypervisor cannot return inventory.
+
 ### Saved builds and recovery
 
 Choose **Save this build** at the review step to give a Windows, Ubuntu, Debian or Rocky configuration a name. Find it under **Create machine → Saved builds → Use build**. In **Activity**, a guided build's job log also offers **Create another like this** and **Save this build** when its settings are available. Enter a new machine name and any required guest password. Review the newly allocated VM ID, installation source, current library tasks and inputs before creating it. Removing a saved build only removes that shortcut.
 
 If guest software fails during a build or an Operations run, open its job in **Activity** and choose **Review remaining tasks** beside the affected VM. The review shows the saved login, the original task versions and inputs, and any snapshot or template preparation the run will perform. Inspect a task marked as already started before approving it again, especially after a timeout. Each recovery gets its own job linked to the earlier run. Recovery requires a recorded task checkpoint and the original VM and disks. Installation and template-generalization failures still need inspection.
 
-**Credentials ? Defaults for new machines** pins one optional login per platform. Choose an existing local Administrator credential for Windows or an SSH private-key credential for Linux. Create machine, template clones, saved builds and lab deployments preselect compatible defaults. Choose a separate login in an individual build or clear the platform default to return to a separate login per build. Changes apply to future builds. Editing a shared credential in the library updates the login Proxmate uses for every linked machine. Guest passwords and authorized keys must be rotated inside those machines separately.
+**Credentials → Defaults for new machines** pins one optional login per platform. Choose an existing local Administrator credential for Windows or an SSH private-key credential for Linux. Create machine, template clones, saved builds and lab deployments preselect compatible defaults. Choose a separate login in an individual build or clear the platform default to return to a separate login per build. Changes apply to future builds. Editing a shared credential in the library updates the login Proxmate uses for every linked machine. Guest passwords and authorized keys must be rotated inside those machines separately.
 
 For a guided Ubuntu, Debian or Rocky VM, paste your workstation’s **public** SSH key in Machine details if you want to sign in from your own terminal. Proxmate also installs a separate automation key. A successful VM build offers **Open desktop** for RDP-enabled Windows or **Copy SSH command** for Linux in the completion notification. The machine page also offers these actions for running guests. The dashboard checks the guest identity and current address on click. Open the downloaded `.rdp` file with your Remote Desktop client and sign in there. The SSH shortcut uses your local SSH client and keys.
 
@@ -159,10 +180,10 @@ After connecting, **Inventory** lists the discovered VMs across the cluster. Sea
 1. Choose **Virtual machine** or **Reusable template**, then enter the name and quantity. When cloning a Windows machine, choose a stopped, Sysprep-generalized Windows Server template with the QEMU guest agent installed. Set the new Administrator password. The **Clone** action under **Create machine → Available templates** also opens this wizard for Windows guests. A full copy is independent. A linked copy uses its template’s base disks. Proxmate applies the chosen name inside Windows on first boot.
 2. For a fresh Windows installation, pick an ISO and a named edition. **Browse all media** includes unusually named images. Proxmate inspects the actual WIM or ESD for editions. Ubuntu uses an official cloud image and a generated SSH login key saved in the credential manager.
 3. Under **Data disks**, add up to three new Windows volumes. Choose a size, label and drive letter. **Automatic** assigns a free letter. ISO builds reserve D:, E: and F: for the installer, setup and driver DVDs. The first selectable data-disk letter is G:. Template clones offer D: through Z: and check the guest for optical-drive conflicts before preparing disks. Once WinRM is verified, Proxmate matches each newly allocated disk by serial and size before preparing it as NTFS. An occupied letter, existing partition or ambiguous disk stops the job.
-4. In **Software**, choose any Windows settings, common programs, server features or saved scripts, then review and create the machines. **Customisations** includes Remote Desktop, OpenSSH and desktop preferences. **Select all** selects the compatible settings in that group. Expand **Updates, security and console sign-in** for its own **Select all** and **Clear** buttons. Switch between categories to choose packages, server features and scripts. Leave the boxes clear for the image’s defaults. Common programs include Chocolatey automatically. For other packages, tick **Set up Chocolatey**, then enter their IDs. **Browse Chocolatey packages** opens the catalogue in a new tab. In **Script library**, choose **Add input** under **Ansible inputs**. For example, enter `share_name` as the variable name, `Share name` as the display label, and `Lab` as the optional default. Refer to the value as `{{ proxmate_inputs.share_name }}` in the YAML. Review freezes the script and inputs for this run.
+4. Choose **Review now** for a plain VM or **Software & scripts** for settings, packages, server features and ordered scripts. **Customisations** includes Remote Desktop, OpenSSH and desktop preferences. **Select all** selects the compatible settings in that group. Expand **Updates, security and console sign-in** for its own **Select all** and **Clear** buttons. Switch between categories to choose packages, server features and scripts. Leave the boxes clear for the image’s defaults. Common programs include Chocolatey automatically. For other packages, tick **Set up Chocolatey**, then enter their IDs. **Browse Chocolatey packages** opens the catalogue in a new tab. In **Script library**, choose **Add input** under **Ansible inputs**. For example, enter `share_name` as the variable name, `Share name` as the display label, and `Lab` as the optional default. Refer to the value as `{{ proxmate_inputs.share_name }}` in the YAML. Review freezes the script and inputs for this run.
 5. Open the job log for progress, the console link and answer-file downloads. **Download reusable answer file** provides a ZIP containing the XML with password and key placeholders, the companion bootstrap script when present and a build manifest. **Download original with credentials** exports the exact generated files, including the setup password. The archive survives later build failures. Builds that predate this feature have no archived files.
 
-When you select **Continue** on Software, the wizard shows the current review step. You can retry an unsuccessful review with your selections still filled in. A review creates no VMs. After **Create machine**, the dashboard shows notifications when work queues, starts, finishes or fails. You can switch pages while it runs. **View log** opens the details for an individual build.
+Choose **Review build** to check the planned machines. The earlier step names return you directly to those settings. Editing requires a fresh review. You can retry an unsuccessful review with your selections still filled in. A review creates no VMs. After **Create machine**, the dashboard shows notifications when work queues, starts, finishes or fails. You can switch pages while it runs. **View log** opens the details for an individual build.
 
 Windows remote management is configured without an interactive or automatic login. During setup the helper configures HTTPS WinRM first, independently of the guest-agent installer. A protected SYSTEM task retries at startup and at one-minute intervals (up to 60 attempts); MSI installation waits until Windows Setup finishes. Working WinRM certificates are reused across retries. Proxmate still waits for guest-agent discovery of the IP/public certificate and a successful authenticated Ansible check before applying software or declaring the build ready. Local diagnostics are in `C:\ProgramData\Proxmate\bootstrap.log` and `guest-agent-install.log`, restricted to administrators and SYSTEM. Existing installations need an explicit repair or rebuild to receive a changed helper.
 
@@ -172,7 +193,7 @@ The Windows path discovers a VirtIO guest-tools ISO already on Proxmox; it never
 
 Choosing **template** runs the selected software first, generalizes the new guest, shuts it down and converts it. Windows uses Sysprep, removes generated answer media and its saved WinRM certificate, and schedules a fresh certificate on clone startup. Ubuntu cleans cloud-init/machine identity and SSH host keys and replaces setup media with a normal Proxmox cloud-init drive. The guided Windows clone workflow supplies a new name and password and verifies a clone-specific marker before running software. OOBE or licensing can still require console interaction. Failures retain the VM for inspection and prevent automatic conversion. A Windows Server ISO install has completed in the lab. Full Sysprep and clone validation on disposable guests remains open. See the [Windows acceptance checklist](docs/windows-workflows.md#disposable-guest-acceptance).
 
-Use **Refresh connection** on a VM row or in a failed script job to discover its current guest-agent addresses. Choose **Test and save** to verify the login at the selected address, then start a new run for the affected VM.
+Use **Refresh connection** (the circular arrow beside **Manage** on a VM row) or the same action in a failed script job to discover its current guest-agent addresses. Choose **Test and save** to verify the login at the selected address, then start a new run for the affected VM.
 
 For Windows VMs prepared by Proxmate, **Test and save** can verify a changed WinRM certificate through Proxmox and save it after the login succeeds. This uses the guest agent and either verified Proxmox HTTPS or the server’s saved SSH fingerprint. When a VM ID is reused, the dialog suggests the login recorded for the current Windows build if available. If Proxmate cannot identify the login, choose one for the current VM. Custom Windows listeners can use an issuing CA in **Manual settings**.
 
@@ -188,7 +209,7 @@ On a running guest with the QEMU Guest Agent, choose **Connect this machine**. P
 
 ## Advanced provisioning
 
-The original detailed wizard and management tools remain under **More tools → Cluster overview**, for other distributions and specialist settings.
+For other distributions and specialist settings, open **More tools → Cluster overview**. Choose **Build a machine** for the detailed wizard or **Manage** beside a VM for its power, connection, snapshot, backup and template actions.
 
 Choose **Build a machine** and follow Source, Guest settings, Hardware & network, then Review. Planning has no infrastructure side effects. Creation requires confirmation and refuses existing VM IDs.
 
@@ -207,7 +228,7 @@ The advanced wizard’s raw XML download and the job’s original-file download 
 
 In **Script library** with the **Built-in** filter, choose **Set up a Windows domain controller**. Select one standalone Windows Server with Desktop Experience and use its built-in Administrator login. Enter the DNS name of the new forest (for example, `lab.example.test`) and a separate Directory Services Restore Mode password of 12–128 characters that meets Windows password policy. Give the server a stable IP address or DHCP reservation before promotion.
 
-The script installs Active Directory Domain Services and DNS, restarts the server as needed, checks the local forest and SYSVOL/NETLOGON shares, and places **Group Policy Management** and **Active Directory Users and Computers** on the public desktop. Re-running on a controller for the same forest checks the installation and repairs the shortcuts while preserving its recovery password. You can also select the script under **Create machine → Windows → Software → Scripts** for a single working VM. Saved builds ask for a fresh recovery password. [Microsoft’s guide to installing Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/deploy/install-active-directory-domain-services--level-100-)
+The script installs Active Directory Domain Services and DNS, restarts the server as needed, checks the local forest and SYSVOL/NETLOGON shares, and places **Group Policy Management** and **Active Directory Users and Computers** on the public desktop. Re-running on a controller for the same forest checks the installation and repairs the shortcuts while preserving its recovery password. You can also select the script under **Create machine → Windows Server → Software & scripts → Scripts** for a single working VM. Saved builds ask for a fresh recovery password. [Microsoft’s guide to installing Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/deploy/install-active-directory-domain-services--level-100-)
 
 1. Add a named credential in **Credentials**. Windows supports username/password; Linux supports a password or unencrypted PEM/OpenSSH private key, plus an optional sudo password. A WinRM issuing CA certificate can be saved with a Windows credential.
 2. Choose a VM's **Connection** and enter its guest address, platform, port and credential. Windows uses HTTPS WinRM (5986), NTLM and certificate verification by default. Linux uses SSH (22) with a mandatory independently verified SHA256 host fingerprint. Linux tasks use sudo by default and require Python. WinRM/SSH must already be configured.
@@ -216,7 +237,7 @@ The script installs Active Directory Domain Services and DNS, restarts the serve
 
 Built-ins cover Chocolatey installation/packages, RDP with NLA, separate Windows firewall disabling/enabling, Windows security/critical updates, Linux packages/updates and Windows/Linux services. Firewall disabling is never bundled with RDP. Updates do not automatically reboot. Chocolatey can require .NET 4.8 and Internet/package-repository access inside the guest.
 
-Open **Script library** to start from Windows or Linux Ansible and PowerShell examples, or a Linux shell example. **Open example** opens an editable copy. The editor supports highlighting, line numbers, find and replace, indentation and undo. Use **Check syntax** (Ctrl/Cmd+Enter) while editing or **Save script** (Ctrl/Cmd+S) to check and save. Diagnostics include a line and column when the parser can locate the error.
+Open **Script library** to start from Windows or Linux Ansible and PowerShell examples, or a Linux shell example. **Save a copy** opens an editable copy. In a build or lab, choose **Add script → Edit a copy** to adapt a starter or saved script in place. Choose **New script** to write Ansible for that guest platform. **Add detected inputs** creates editable fields from named `proxmate_inputs` references. **Save & add** saves a reusable script and adds it to the current machine. Script inputs are public configuration. Keep credentials out of these fields and the source. The editor supports highlighting, line numbers, find and replace, indentation and undo. Use **Check syntax** (Ctrl/Cmd+Enter) while editing or **Save script** (Ctrl/Cmd+S) to check and save. Diagnostics include a line and column when the parser can locate the error.
 
 In **Ansible inputs**, choose **Text**, **Dropdown**, **Yes / no**, or **Free drive letter**. Enter the allowed dropdown values separated by commas. A yes/no input becomes a boolean in the playbook. The built-in Windows and Linux service tasks use a dropdown for their action. Operations disables letters used by any selected Windows VM. During creation the picker shows known setup and disk reservations, and the worker checks the running guest immediately before executing the script.
 
@@ -307,9 +328,14 @@ API contracts were checked against the [Proxmox QEMU API source](https://github.
 - [Windows provisioning guide for AI agents](http://localhost:8088/static/llms.txt) ([repository copy](static/llms.txt))
 - Human-readable reference: http://localhost:8088/api/docs
 - OpenAPI 3.0 JSON: http://localhost:8088/api/openapi.json
-- Inventory: `GET /api/state`
+- Read the lightweight inventory with `GET /api/simple/resources` and node details with `GET /api/state`.
+- Check visible VM archives with `POST /api/simple/backup-coverage` and an empty JSON object. Use `POST /api/manage/plan` for the backup review and `POST /api/manage/run` for confirmation.
+- Review lab power changes with `POST /api/simple/labs/runs/{id}/power/plan` and confirm with `POST /api/simple/labs/runs/{id}/power/run`. See the [agent guide](static/llms.txt) for the server header, request fields and completion checks.
 - Job submission: `POST /api/jobs`
 - Job history/status/log: `GET /api/jobs` and `GET /api/jobs/{id}`
+- Search retained job summaries with `GET /api/activity?q=web01`. Pass `next_before` as `before` for the next page. Check `counts.active` across the entire queue before maintenance.
+
+Send request bodies as JSON objects with `Content-Type: application/json`. A top-level array, scalar or null returns HTTP 400 on endpoints that read a body.
 
 Retrieve the generated bearer token locally (this command prints a secret):
 
@@ -317,9 +343,11 @@ Retrieve the generated bearer token locally (this command prints a secret):
 docker compose exec proxmate cat /data/api-token
 ```
 
-Use `Authorization: Bearer TOKEN`. Read `GET /api/server` and send its `id` as `X-Proxmate-Server` on host-bound POSTs: jobs, management except credentials/tasks, and lifecycle plan/run/families/policies. Missing or obsolete IDs return HTTP 409; reload and review the current server before retrying. This protects against stale tabs and scripts submitting old VM IDs to a replacement host. The Server API provides `/api/server/test`, `/api/server/connect` and `/api/server/disconnect`; include `expected_id` from the GET response (null for initial setup). Connection requests use `url`, `username`, write-only `password`, `verify_tls`, `ssh_user`, `ssh_fingerprint` and optional `replace_confirmed`.
+Use `Authorization: Bearer TOKEN`. Read `GET /api/server` and send its `id` as `X-Proxmate-Server` on POSTs to `/api/jobs`, all `/api/simple/` routes, management routes other than credentials and tasks, and lifecycle plan, run, families and policies. A missing or obsolete ID returns HTTP 409. Reload and review the current server before retrying. This prevents stale tabs and scripts from submitting old VM IDs to a replacement host.
 
-Send JSON and optionally an `Idempotency-Key` on submissions. The same key and payload returns the original job; a changed payload returns HTTP 409. Use a new key after replacing the server. HTTP 202 means queued, not successful. Poll the job until its status becomes `succeeded`, `failed` or `interrupted`.
+The Server API provides `/api/server/test`, `/api/server/connect` and `/api/server/disconnect`. Include `expected_id` from the GET response (null for initial setup). Connection requests use `url`, `username`, write-only `password`, `verify_tls`, `ssh_user`, `ssh_fingerprint` and optional `replace_confirmed`. Wait for jobs, machine checks and background reviews to finish before changing the server.
+
+Send JSON and optionally an `Idempotency-Key` on submissions. The same key and payload return the original job. A changed payload returns HTTP 409. Use a new key after replacing the server. HTTP 202 acknowledges the submission. Poll the returned URL and check for `succeeded`. Inspect failures and interruptions before retrying. A `blocked` lab role never started because a prerequisite did not succeed.
 
 ```sh
 curl http://localhost:8088/api/jobs \
@@ -355,7 +383,9 @@ Then POST /api/manage/run with the returned plan ID and confirmed=true. Risky pl
 
 ## Persistence and recovery
 
-The `proxmate-data` Docker volume contains jobs, encrypted records, schedules/policies, session/encryption key and API token. Back up the database and encryption key together; losing the key loses credential access. Keep one application process/replica. Disable schedules and backup policies and wait for active work before upgrading. Do not remove the volume during normal upgrades. Jobs are serialized. A checkpointed guest-readiness wait survives a restart. Restarting marks queued/running jobs `interrupted`; they are never replayed automatically. Remote operations may still be running or have created partial VMs. Inspect Proxmox before retrying. Failed resources are retained; the application exposes no VM deletion operation.
+The `proxmate-data` Docker volume contains jobs, encrypted records, schedules and policies, the session and encryption key, and the API token. Back up the database and encryption key together. Losing the key loses credential access. Run one application process. Disable schedules and backup policies and wait for active work before upgrading. Keep the volume during upgrades.
+
+The worker serializes jobs. After a restart, saved guest-readiness checks can resume and approved lab jobs that never started remain queued subject to their dependencies. Other queued and running work becomes `interrupted`. Proxmate never automatically replays an interrupted mutation. Remote operations may still be running or have created partial VMs. Inspect Proxmox before retrying. A complete dashboard restore interrupts all unfinished work and disconnects the recovered server. Failed resources are retained and there is no VM deletion operation.
 
 New job payloads and management records are encrypted at rest. Historical jobs predating encryption remain in their original format. Encryption does not protect against a compromised administrator or running container. The advanced Ansible page retains output and can expose secrets printed by custom playbooks; guest-library runs suppress output. Protect the volume and back it up before upgrades.
 

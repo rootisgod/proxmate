@@ -1,0 +1,252 @@
+/* The summary and individual readings share metric colours and text labels. */
+.metric-cpu { --metric:var(--accent); }
+.metric-mem { --metric:var(--violet); }
+.metric-disk { --metric:var(--blue); }
+#inventory-capacity { margin:0 0 18px; }
+#inventory-capacity summary {
+  cursor:pointer; list-style:none; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) auto;
+  align-items:start; gap:14px clamp(15px,2.5vw,44px); padding:17px 22px;
+}
+#inventory-capacity summary::-webkit-details-marker { display:none; }
+.capacity-summary { min-width:0; }
+.capacity-summary > div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.capacity-summary strong { display:flex; align-items:center; gap:9px; font-weight:570; font-size:14px; }
+.capacity-summary strong .bi { font-size:18px; line-height:1; color:var(--metric); }
+.capacity-summary b { font-size:21px; line-height:1.15; letter-spacing:-.03em; font-variant-numeric:tabular-nums; font-weight:620; }
+.capacity-summary small { display:block; color:var(--muted); margin:2px 0 0; overflow-wrap:anywhere; }
+.capacity-summary meter,.meter-unavailable { width:100%; height:7px; display:block; margin:9px 0; }
+.meter-unavailable { border-top:1px dashed var(--field-line); transform:translateY(3px); }
+:is(.capacity-summary,.capacity) meter {
+  appearance:none; border:none; border-radius:8px; background:var(--line); padding:0; overflow:hidden;
+}
+:is(.capacity-summary,.capacity) meter::-webkit-meter-bar { background:var(--line); border:none; height:100%; border-radius:inherit; }
+:is(.capacity-summary,.capacity) meter::-webkit-meter-optimum-value { background:var(--metric); border-radius:8px; }
+:is(.capacity-summary,.capacity) meter::-moz-meter-bar { background:var(--metric); border-radius:8px; }
+.capacity-toggle { display:flex; gap:8px; align-items:center; align-self:center; white-space:nowrap; font-size:13px; color:var(--accent); font-weight:560; }
+.capacity-toggle .bi { display:inline-block; font-size:12px; }
+#inventory-capacity[open] .capacity-toggle .bi { transform:rotate(180deg); }
+#inventory-capacity summary:hover .capacity-toggle { text-decoration:underline; text-underline-offset:3px; }
+#inventory-capacity summary:focus-visible { outline-offset:-3px; border-radius:12px; }
+.capacity-details { border-top:1px solid var(--line); padding:0 22px 16px; }
+.capacity-details h3 { display:flex; gap:12px; align-items:baseline; margin:18px 0 3px; font-size:16px; }
+.capacity-details h3 small { font-weight:400; }
+.capacity-details p,.inventory-offline { font-size:13px; margin:6px 0 0; }
+.capacity-details ul { list-style:none; margin:12px 0; padding:0; }
+.capacity-details li {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr); gap:8px;
+  padding:8px 0; border-top:1px solid var(--line); font-size:13px; align-items:baseline; overflow-wrap:anywhere;
+}
+.inventory-offline,.backup-gaps { color:var(--warning); background:var(--warning-soft); padding:10px 20px; }
+.inventory-offline { grid-column:1/-1; border-radius:6px; margin:0; padding:8px 10px; }
+
+/* Inventory filters and selection stay in place while the visible machines change. */
+.inventory { overflow:visible; --gutter:20px; }
+.inventory-filters { display:flex; flex-wrap:wrap; gap:2px 8px; padding:0 var(--gutter); border-bottom:1px solid var(--line); }
+.inventory-filters button {
+  display:inline-flex; align-items:center; gap:8px; border:0; border-radius:0; padding:14px 9px;
+  background:transparent; color:var(--muted); font-size:13px; font-weight:550;
+}
+.inventory-filters button:enabled:hover { color:var(--ink); background:transparent; }
+.inventory-filters button[aria-pressed=true] { color:var(--accent); box-shadow:inset 0 -2px var(--accent); }
+.inventory-filters span {
+  display:inline-block; min-width:1.7em; padding:2px 6px; border-radius:6px; font-variant-numeric:tabular-nums;
+  background:var(--surface-hover); font-size:12px; line-height:1.3;
+}
+.inventory-filters [aria-pressed=true] span { background:var(--accent-soft); }
+.inventory-tools,.operation-controls { display:flex; align-items:center; gap:12px; }
+.inventory-tools { padding:16px var(--gutter) 6px; flex-wrap:wrap; }
+.inventory-tools label { min-width:0; margin:0; color:var(--muted); }
+.inventory-tools :is(select,input) { height:39px; padding-block:7px; margin:0; font-size:13px; }
+.inventory-search { position:relative; flex:1 1 210px; max-width:385px; }
+.inventory-search .bi { position:absolute; top:50%; transform:translateY(-50%); left:13px; pointer-events:none; }
+.inventory-search input { padding-left:36px; }
+.inventory-sort { display:flex; align-items:center; gap:9px; flex:0 1 215px; }
+.inventory-sort span { white-space:nowrap; }
+.inventory-sort select { min-width:0; flex:1; }
+.operation-controls { margin-left:auto; flex-wrap:wrap; gap:8px; }
+.operation-controls :is(#run-selected,summary) { padding:9px 12px; min-height:39px; font-size:13px; font-weight:560; }
+.operation-controls .bi { margin-right:3px; }
+.operation-controls summary { display:flex; align-items:center; gap:5px; border-radius:var(--control-radius); }
+.operation-controls summary::after { margin-left:4px; }
+.machine-menu summary:hover,.machine-menu[open] summary { background:var(--surface-hover); color:var(--accent); }
+#inventory-selection,#inventory-selected,.backup-result { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+#inventory-selection { padding:5px var(--gutter) 10px; color:var(--muted); font-size:13px; }
+#inventory-selection .check { display:flex; align-items:center; gap:12px; font-size:13px; font-weight:500; margin:0; cursor:pointer; }
+.inventory .check #select-visible,.inventory .pick input { margin:0; width:16px; height:16px; }
+#inventory-selection button,.backup-result button { padding:7px 10px; font-size:12.5px; }
+#inventory-selected { font-weight:600; color:var(--ink); }
+#inventory-selected #clear-selection,#inventory-selection #check-backups { border-color:transparent; background:none; color:var(--accent); }
+#inventory-selected #clear-selection:hover,#inventory-selection #check-backups:hover { background:var(--accent-soft); }
+#inventory-selection #check-backups { margin-left:auto; color:var(--muted); }
+#check-backups .bi { margin-right:4px; }
+#inventory-backups { border-top:1px solid var(--line); font-size:13px; padding:14px 20px; overflow-wrap:anywhere; }
+#inventory-backups p { margin:0; }
+#inventory-backups .backup-gaps { margin-top:12px; padding:8px 12px; border-radius:7px; }
+.backup-result>div { flex:1 1 270px; }
+.backup-result small { display:block; margin-top:5px; color:var(--muted); font-size:12px; }
+.backup-result>label { margin:0; font-size:12px; }
+.backup-result select { margin-top:3px; padding:7px 10px; font-size:13px; }
+#manage-dialog:has(.backup-destinations) { width:min(680px,95vw); }
+#manage-dialog .backup-destinations { margin:6px 0; padding-left:18px; overflow-wrap:anywhere; }
+#manage-dialog .backup-destinations+p { font-size:13px; }
+
+/* Keep actions compact and maintain full text alternatives for each reading. */
+.inventory th { font-weight:620; letter-spacing:.07em; }
+.inventory td,.inventory th { padding:10px 12px; }
+.inventory td.pick,.inventory th:first-child { width:40px; padding-left:var(--gutter); padding-right:0; }
+.inventory .pick .bi { color:var(--muted); }
+.inventory th:last-child,.inventory td.machine-actions { padding-right:var(--gutter); text-align:right; }
+.inventory table { border-collapse:separate; border-spacing:0; }
+.inventory tbody tr:hover > td { background:var(--surface-hover); }
+.inventory tbody tr:has(input:checked) > td { background:var(--accent-soft); }
+.inventory tbody tr:last-child > td:first-child { border-bottom-left-radius:var(--radius); }
+.inventory tbody tr:last-child > td:last-child { border-bottom-right-radius:var(--radius); }
+.inventory tbody tr:has(input:checked) .pick { box-shadow:inset 3px 0 var(--accent); }
+.inventory .machine-name { max-width:25rem; overflow-wrap:anywhere; }
+.inventory .machine-link {
+  position:relative; display:block; padding:0 0 0 43px; max-width:100%; color:var(--ink);
+  font-size:14px; font-weight:620; letter-spacing:-.01em;
+}
+.inventory .machine-link:hover { color:var(--accent); background:transparent; }
+.inventory .machine-link .bi {
+  position:absolute; left:0; top:4px; display:grid; place-items:center; width:32px; height:32px;
+  border-radius:9px; color:var(--blue); background:var(--blue-soft); font-size:16px;
+}
+.inventory .machine-name:has(.machine-link) small { margin-left:43px; }
+.inventory .machine-name .archive-missing { color:var(--warning); }
+.inventory .machine-state,.inventory .capacity { font-variant-numeric:tabular-nums; }
+.inventory .machine-state small { white-space:nowrap; margin-top:3px; }
+.inventory .pill { text-transform:capitalize; }
+.inventory .capacity > :is(span,small) { display:flex; align-items:center; gap:10px; justify-content:space-between; max-width:15.5rem; }
+.inventory .capacity meter { width:clamp(36px,4.5vw,86px); height:4px; flex:none; }
+.inventory .machine-actions button { white-space:nowrap; }
+.inventory .machine-actions .row-actions { justify-content:end; align-items:center; gap:6px; flex-wrap:nowrap; }
+.machine-actions .machine-menu > div { text-align:left; }
+.machine-actions .row-actions > button,.machine-actions summary {
+  border:1px solid transparent; font-weight:550; padding:7px 9px; border-radius:var(--control-radius);
+  background:transparent; font-size:12.5px;
+}
+.machine-actions .row-actions > button:hover { background:var(--raised); border-color:var(--button-line); color:var(--accent); }
+.machine-actions [data-simple] .bi { margin-right:4px; color:var(--muted); }
+.inventory .machine-actions [data-refresh-connection] { color:var(--muted); padding:6px 8px; font-size:15px; }
+.inventory [data-refresh-connection] span+span { display:none; }
+.machine-actions .machine-menu summary { border-color:var(--button-line); background:var(--raised); }
+.inventory-empty { height:120px; color:var(--muted); text-align:center; }
+
+@media(min-width:961px) {
+  /* Cover the full actions column so adjacent controls never peek out beside a menu. */
+  .machine-actions .row-actions { position:relative; width:max-content; margin-inline-start:auto; }
+  .machine-actions .machine-menu { position:static; }
+  .machine-actions .machine-menu > div { min-width:100%; }
+}
+@media(max-width:1150px) {
+  .inventory { --gutter:14px; }
+  .inventory .capacity meter,.inventory-sort span { display:none; }
+  .inventory-sort { flex-basis:156px; }
+  .inventory td,.inventory th { padding-inline:8px; }
+  .inventory .machine-actions .row-actions { gap:3px; }
+  .inventory .machine-actions .row-actions > button,.machine-actions .machine-menu summary { padding-inline:6px; }
+}
+@media(max-width:1090px) {
+  .inventory .machine-link { padding-left:0; min-height:26px; text-align:left; }
+  .inventory .machine-link .bi { display:none; }
+  .inventory .machine-name:has(.machine-link) small { margin-left:0; }
+}
+@media(min-width:961px) and (max-width:1090px) {
+  .inventory .machine-actions [data-simple] .bi { display:none; }
+}
+@media(min-width:801px) and (max-width:960px) {
+  .inventory-tools { gap:8px; }
+  .inventory-sort { flex:1 1 123px; }
+  .inventory-search { flex-basis:150px; }
+  .inventory-tools .operation-controls .bi { display:none; }
+  .operation-controls { gap:4px; }
+  .operation-controls :is(summary,#run-selected) { padding-inline:8px; }
+}
+@media(max-width:960px) {
+  #inventory-capacity summary { padding:14px; gap:12px; }
+  .capacity-toggle > span:first-child { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .capacity-details { padding:0 14px 14px; }
+  .capacity-details li { grid-template-columns:1fr; gap:2px; }
+  .capacity-summary b { font-size:18px; }
+  .capacity-summary strong { gap:5px; font-size:13px; }
+  .capacity-summary strong .bi { display:none; }
+  .inventory-filters { gap:2px 5px; padding-inline:9px; }
+  .inventory-filters button { padding-inline:6px; gap:5px; }
+  #inventory-backups { padding:10px 12px; }
+}
+@media(max-width:960px) {
+  .inventory { --gutter:12px; }
+  .inventory-tools { gap:8px; }
+  .inventory-search { flex-basis:136px; max-width:none; }
+  .inventory-sort { flex:0 1 135px; }
+  .inventory-tools .operation-controls { flex:1 0 auto; justify-content:flex-end; }
+  .inventory-tools :is(input,select) { font-size:16px; }
+  #inventory-selected { order:3; width:100%; }
+  .inventory table,.inventory tbody { display:block; }
+  .inventory thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .inventory tbody tr {
+    display:grid; grid-template-columns:20px minmax(0,1fr) auto; align-items:center;
+    gap:6px 9px; padding:13px var(--gutter); border-top:1px solid var(--line);
+  }
+  .inventory tbody tr:hover { background:var(--surface-hover); }
+  .inventory tbody tr:has(input:checked) { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent); }
+  .inventory tbody tr:last-child { border-radius:0 0 var(--radius) var(--radius); }
+  .inventory tbody tr:is(:hover,:has(input:checked)) > td { background:none; }
+  .inventory tbody tr:has(input:checked) .pick { box-shadow:none; }
+  .inventory td,.inventory td.pick { width:auto; border:0; padding:0; }
+  .inventory .machine-name { max-width:none; }
+  .inventory .capacity { grid-column:2/-1; color:var(--muted); font-size:12px; }
+  .inventory .capacity > :is(span,small) { display:inline; }
+  .inventory .capacity > small { margin-inline-start:10px; }
+  .inventory td.machine-actions { grid-column:2/-1; text-align:left; padding:0; }
+  .inventory .machine-actions .row-actions {
+    display:grid; grid-template-columns:max-content max-content 1fr; gap:5px; align-items:start;
+  }
+  .machine-actions .row-actions > button,.machine-actions summary { min-height:38px; }
+  .machine-actions .row-actions > button { grid-area:1 / 1; position:relative; z-index:1; }
+  .machine-actions .row-actions > [data-refresh-connection] { grid-column:2; }
+  .machine-actions .row-actions .machine-menu { grid-area:1 / 1 / 2 / -1; }
+  .machine-actions .machine-menu summary {
+    display:flex; align-items:center; justify-content:center; width:fit-content; margin-left:auto; padding-inline:10px;
+  }
+  .machine-actions .machine-menu[open] > div {
+    position:static; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));
+    max-height:none; gap:5px; padding:10px 0 0; border:none; box-shadow:none; background:none;
+  }
+  .machine-actions .machine-menu[open] button { text-align:center; padding-inline:4px; background:var(--raised); color:var(--ink); }
+  .machine-actions .machine-menu[open] button:hover { color:var(--accent); background:var(--surface-hover); }
+  .inventory-empty { height:auto; grid-column:1/-1; }
+}
+@media(max-width:640px),(min-width:721px) and (max-width:800px) {
+  .capacity-summary > div { align-items:start; flex-direction:column; gap:4px; }
+  .capacity-summary strong { font-size:12px; }
+  .inventory-filters { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); padding:7px; gap:3px; }
+  .inventory-filters button { grid-column:span 2; justify-content:center; padding:8px 1px; border-radius:7px; font-size:12.5px; }
+  .inventory-filters button:nth-child(n+4) { grid-column:span 3; }
+  .inventory-filters button[aria-pressed=true] { background:var(--accent-soft); box-shadow:none; }
+  .inventory-filters button[aria-pressed=true] span { background:var(--surface); }
+}
+@media(max-width:540px){
+  .title:has(+ #inventory-capacity) { flex-wrap:nowrap; align-items:center; margin-block:16px 12px; gap:10px; }
+  .title:has(+ #inventory-capacity) .page-symbol { display:none; }
+  .title:has(+ #inventory-capacity) p { font-size:12px; }
+  .title:has(+ #inventory-capacity) button { font-size:12px; padding:10px; }
+  #inventory-capacity summary { gap:8px; padding:12px; }
+  #inventory-capacity { margin-bottom:12px; }
+  .capacity-summary small { font-size:11px; }
+  .inventory-tools { padding-top:12px; }
+  .inventory-sort { flex-basis:38%; }
+  .inventory-sort select { padding-inline:6px; }
+  .inventory-search { flex-basis:136px; }
+  .inventory .operation-controls { justify-content:space-between; flex-basis:100%; }
+  #inventory-selection { gap:6px; }
+}
+@media(max-width:355px) {
+  .inventory-tools .inventory-search { flex-basis:100%; }
+  .inventory-sort { max-width:none; flex:1 1 100%; }
+  .inventory-sort span { display:block; }
+  .inventory .machine-actions [data-simple] .bi { display:none; }
+  .inventory-filters button { font-size:12px; gap:4px; }
+  #inventory-capacity summary { padding-inline:9px; gap:6px; }
+}

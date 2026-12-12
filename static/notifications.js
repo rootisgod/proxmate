@@ -3,8 +3,12 @@ let observedJobs=null;
 
 function toastHost(){
   const host=document.getElementById('toasts');
-  const parent=[...document.querySelectorAll('dialog[open]')].at(-1)||document.body;
-  if(host.parentElement!==parent)parent.append(host);
+  const dialog=document.activeElement?.closest('dialog[open]')||[...document.querySelectorAll('dialog[open]')].at(-1);
+  const heading=dialog?.querySelector(':scope > form > .modal-head');
+  // Make space in the dialog instead of covering the confirmation or close buttons.
+  if(heading){
+    if(host.previousElementSibling!==heading)heading.after(host);
+  }else if(host.parentElement!==document.body)document.body.append(host);
   return host;
 }
 
@@ -58,12 +62,12 @@ function saveObserved(){
 }
 
 function announceJobs(rows,status){
-  const labels={queued:'queued',running:'started',succeeded:'finished',failed:'failed',interrupted:'interrupted',cancelled:'cancelled'};
+  const labels={queued:'queued',running:'started',succeeded:'finished',failed:'failed',interrupted:'interrupted',blocked:'blocked by a prerequisite',cancelled:'cancelled'};
   const first=rows[0],single=rows.length===1;
   const label=first.target?.name||first.name||first.target?.vmid;
-  const title=single?(first.action==='simple'?'Build':first.action||'Job')+(label?' · '+label:''):rows.length+' jobs';
+  const title=single?(first.action==='simple'?'Build':first.display_name||first.action||'Job')+(label?' · '+label:''):rows.length+' jobs';
   const remoteJobs=status==='succeeded'?rows.filter(j=>j.action==='simple' && j.server_id===notificationServer && ['rdp','ssh'].includes(j.remote_kind)):[];
-  showToast(title+' '+labels[status],{kind:['failed','interrupted','cancelled'].includes(status)?'failure':status==='succeeded'?'success':'info',jobId:single?first.id:null,remoteJobs,showTargetNames:!single});
+  showToast(title+' '+labels[status],{kind:['failed','interrupted','blocked','cancelled'].includes(status)?'failure':status==='succeeded'?'success':'info',jobId:single?first.id:null,remoteJobs,showTargetNames:!single});
 }
 
 function submittedBuilds(rows){
@@ -87,7 +91,7 @@ function observeJobs(rows,id){
     const status=j.status==='waiting'?'running':j.status,old=observedJobs.states[j.id];
     next[j.id]=status;
     if(first||old===status||(!old&&j.created<observedJobs.since))continue;
-    if(!['queued','running','succeeded','failed','interrupted','cancelled'].includes(status))continue;
+    if(!['queued','running','succeeded','failed','interrupted','blocked','cancelled'].includes(status))continue;
     if(!groups.has(status))groups.set(status,[]);
     groups.get(status).push(j);
   }

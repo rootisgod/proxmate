@@ -3,7 +3,7 @@
   "info": {
     "title": "Proxmate API",
     "version": "0.6.0",
-    "description": "Single-admin LAN API. Configuration writes are immediate; infrastructure actions run in a serialized durable queue. Guest management requires reviewing a frozen plan, then confirming its ID. No automatic retries or rollback."
+    "description": "Single-admin LAN API. Supply request bodies as JSON objects. Other JSON types return HTTP 400. Configuration writes are immediate. Infrastructure actions run in a serialized durable queue. Guest management requires reviewing a frozen plan, then confirming its ID. No automatic retries or rollback."
   },
   "externalDocs": {
     "description": "Guided provisioning and lab packs for agents",
@@ -149,11 +149,11 @@
       "LabInspection": {
         "type": "object",
         "required": ["id","name","manifest","scripts","machines"],
-        "properties": {"id":{"type":"string"},"name":{"type":"string"},"manifest":{"type":"object","description":"Portable lab.yaml v1 or v2. See the format specification."},"scripts":{"type":"object","additionalProperties":{"type":"string"}},"machines":{"type":"array","items":{"type":"object","required":["key","os","source","secret_inputs"],"properties":{"key":{"type":"string"},"os":{"type":"string"},"source":{"type":"object"},"after":{"type":"array","items":{"type":"string"}},"settings":{"type":"object"},"tasks":{"type":"array","items":{"type":"object"}},"editable_tasks":{"type":"array","description":"Frozen original steps in the same order, with names, public parameters, defaults, input_types and params.","items":{"type":"object"}},"secret_inputs":{"type":"array","items":{"type":"object","required":["key","label"],"properties":{"key":{"type":"string"},"label":{"type":"string"}}}}}}}}
+        "properties": {"id":{"type":"string"},"name":{"type":"string"},"manifest":{"type":"object","description":"Portable lab.yaml v1 or v2. See the format specification."},"scripts":{"type":"object","additionalProperties":{"type":"string"}},"machines":{"type":"array","items":{"type":"object","required":["key","os","source","secret_inputs"],"properties":{"key":{"type":"string"},"os":{"type":"string"},"source":{"type":"object"},"after":{"type":"array","items":{"type":"string"}},"settings":{"type":"object"},"tasks":{"type":"array","items":{"type":"object"}},"dns_sources":{"type":"array","items":{"type":"string"},"description":"Optional eligible controller keys for this new domain member. Choose one at setup to replace member IPv4 DNS."},"editable_tasks":{"type":"array","description":"Frozen original steps in order with names, public parameters, defaults, input_types and params.","items":{"type":"object","properties":{"example_id":{"type":"string","description":"Optional exact starter source match. Display hint only. The embedded script remains authoritative."}}}},"secret_inputs":{"type":"array","items":{"type":"object","required":["key","label"],"properties":{"key":{"type":"string"},"label":{"type":"string"}}}}}}}}
       },
       "LabBinding": {
         "type": "object",
-        "properties": {"name":{"type":"string","maxLength":12},"node":{"type":"string"},"storage":{"type":"string"},"iso_storage":{"type":"string"},"bridge":{"type":"string"},"source":{"type":"string"},"edition":{"oneOf":[{"type":"string"},{"type":"integer"}]},"edition_identity":{"type":"string"},"template_id":{"oneOf":[{"type":"string"},{"type":"integer"}]},"generalized":{"type":"boolean"},"agent_iso":{"type":"string"},"management_cidr":{"type":"string"},"vmid":{"type":"integer","description":"Existing-role target only. Also supply node."}},
+        "properties": {"name":{"type":"string","maxLength":12},"node":{"type":"string"},"storage":{"type":"string"},"iso_storage":{"type":"string"},"bridge":{"type":"string"},"source":{"type":"string"},"edition":{"oneOf":[{"type":"string"},{"type":"integer"}]},"edition_identity":{"type":"string"},"template_id":{"oneOf":[{"type":"string"},{"type":"integer"}]},"generalized":{"type":"boolean"},"agent_iso":{"type":"string"},"management_cidr":{"type":"string"},"dns_from":{"type":"string","description":"Optional controller key from this member’s dns_sources. Only new Windows ISO pairs with a matching domain and direct dependency qualify. Sets member IPv4 DNS to the verified controller address at join. Omit to use existing DNS."},"vmid":{"type":"integer","description":"Existing-role target only. Also supply node."}},
         "additionalProperties": false,
         "description": "For an existing role supply exactly node and vmid. For a new role map applicable source and placement fields."
       },
@@ -167,12 +167,109 @@
       "LabReview": {
         "type": "object",
         "required": ["id","name","machines","dangerous"],
-        "properties": {"id":{"type":"string"},"name":{"type":"string"},"machines":{"type":"array","items":{"type":"object","required":["key","after","plan"],"properties":{"key":{"type":"string"},"after":{"type":"array","items":{"type":"string"}},"plan":{"type":"object","description":"Guided creation review for mode=create, or Operations target, login and ordered task summary for mode=existing."},"mode":{"type":"string","enum":["create","existing"]}}}},"dangerous":{"type":"boolean"},"existing":{"type":"boolean","description":"Contains one or more in-place Operations jobs."}}
+        "properties": {"id":{"type":"string"},"name":{"type":"string"},"machines":{"type":"array","items":{"type":"object","required":["key","after","plan"],"properties":{"key":{"type":"string"},"after":{"type":"array","items":{"type":"string"}},"plan":{"type":"object","description":"Guided creation review for mode=create, or Operations target, login and ordered task summary for mode=existing.","properties":{"dns_from":{"type":"string","description":"Controller key explicitly reviewed for member DNS."}}},"mode":{"type":"string","enum":["create","existing"]}}}},"dangerous":{"type":"boolean"},"existing":{"type":"boolean","description":"Contains one or more in-place Operations jobs."}}
+      },
+      "LabDeploymentCheck": {
+        "type": "object",
+        "required": ["id", "server_id", "checked_at", "machines"],
+        "properties": {
+          "id": {"type":"string","description":"Deployment ID"},
+          "server_id": {"type":"string"},
+          "checked_at": {"type":"number","description":"Unix seconds at the end of this check."},
+          "machines": {
+            "type":"array",
+            "items":{
+              "type":"object",
+              "required":["key","identity","cleanup"],
+              "properties":{
+                "key":{"type":"string","description":"Role key in the deployment."},
+                "identity":{"type":"string","enum":["matched","changed","unrecorded","missing","moved","unavailable"]},
+                "cleanup":{"type":"string","enum":["review","unverified","existing","template","busy","running","protected"],"description":"Only review indicates a stopped, matched build for manual assessment. No value authorizes removal."},
+                "power":{"type":"string","description":"Reported power state for a matched machine."},
+                "current_name":{"type":"string","nullable":true},
+                "verified_at":{"type":"number","nullable":true,"description":"Unix seconds of the last saved login check for this identity and credential revision, or null."},
+                "credential_use":{"type":"string","enum":["none","linked","shared"],"description":"Known local links for the current VM. Every credential is retained."},
+                "console_url":{"type":"string","description":"Relative dashboard link for a matched running non-template. Identity is checked again on open."}
+              }
+            }
+          }
+        }
+      },
+      "LabPowerReview": {
+        "type": "object",
+        "required": ["id","expires","run_id","server_id","name","operation","machines"],
+        "properties": {
+          "id": {"type":"string","nullable":true,"description":"Confirmation ID. Null if no changes are needed."},
+          "expires": {"type":"number","nullable":true,"description":"Expiry in Unix seconds. Null for a no-op."},
+          "run_id": {"type":"string"},
+          "server_id": {"type":"string"},
+          "name": {"type":"string"},
+          "operation": {"type":"string","enum":["start","shutdown"]},
+          "machines": {
+            "type":"array","description":"Every role in power order. Existing script targets are excluded from execution.",
+            "items":{
+              "type":"object","required":["key","name","node","vmid","action"],
+              "properties":{
+                "key":{"type":"string"},
+                "name":{"type":"string"},
+                "node":{"type":"string"},
+                "vmid":{"type":"integer"},
+                "status":{"type":"string","enum":["running","stopped"],"description":"Current power state. Omitted for existing script targets."},
+                "action":{"type":"string","enum":["start","shutdown","unchanged","existing"]}
+              }
+            }
+          }
+        }
+      },
+      "VMBackupCoverage": {
+        "type":"object",
+        "required":["server_id","checked_at","nodes","machines"],
+        "properties":{
+          "server_id":{"type":"string"},
+          "checked_at":{"type":"number","description":"Unix seconds at the end of the scan."},
+          "nodes":{
+            "type":"array","items":{
+              "type":"object","required":["node","status","stores"],
+              "properties":{
+                "node":{"type":"string"},
+                "status":{"type":"string","enum":["complete","partial","unavailable","unconfigured"]},
+                "stores":{"type":"array","items":{
+                  "type":"object","required":["storage","status"],
+                  "properties":{
+                    "storage":{"type":"string"},
+                    "status":{"type":"string","enum":["checked","offline","unavailable"]}
+                  }
+                }}
+              }
+            }
+          },
+          "machines":{
+            "type":"array","description":"QEMU VMs excluding templates. An archive with the same VM ID does not prove identity or recoverability.",
+            "items":{
+              "type":"object","required":["node","vmid","name","status","count","latest"],
+              "properties":{
+                "node":{"type":"string"},
+                "vmid":{"type":"integer"},
+                "name":{"type":"string","nullable":true},
+                "status":{"type":"string","enum":["found","missing","unknown"],"description":"Missing requires a complete scan of visible enabled stores. An inconclusive scan with no match is unknown."},
+                "count":{"type":"integer","minimum":0,"description":"Visible matching archives."},
+                "latest":{
+                  "type":"object","nullable":true,"required":["storage","ctime","size"],
+                  "properties":{
+                    "storage":{"type":"string"},
+                    "ctime":{"type":"number","description":"Creation time in Unix seconds."},
+                    "size":{"type":"integer","minimum":0,"nullable":true,"description":"Bytes reported by storage, when available."}
+                  }
+                }
+              }
+            }
+          }
+        }
       },
       "LabRun": {
         "type": "object",
         "required": ["id","name","pack_id","machines","status"],
-        "properties": {"id":{"type":"string"},"name":{"type":"string"},"pack_id":{"type":"string"},"server_id":{"type":"string"},"created":{"type":"number"},"status":{"type":"string"},"machines":{"type":"array","items":{"type":"object","required":["key","after","name","node","vmid","job_id","url","status","owned"],"properties":{"key":{"type":"string"},"after":{"type":"array","items":{"type":"string"}},"name":{"type":"string"},"node":{"type":"string"},"vmid":{"type":"integer"},"job_id":{"type":"string"},"url":{"type":"string"},"status":{"type":"string","description":"Per-machine guided job status, including pending while awaiting a prerequisite and blocked when a prerequisite failed."},"owned":{"type":"boolean","description":"Creation has been recorded for a provisioned machine. Existing targets always report false."},"mode":{"type":"string","enum":["create","existing"]}}}},"existing":{"type":"boolean","description":"Contains one or more in-place Operations jobs."}}
+        "properties": {"id":{"type":"string"},"name":{"type":"string"},"pack_id":{"type":"string"},"server_id":{"type":"string"},"created":{"type":"number"},"status":{"type":"string"},"machines":{"type":"array","items":{"type":"object","required":["key","after","name","node","vmid","job_id","url","status","owned"],"properties":{"key":{"type":"string"},"after":{"type":"array","items":{"type":"string"}},"name":{"type":"string"},"node":{"type":"string"},"vmid":{"type":"integer"},"job_id":{"type":"string"},"url":{"type":"string"},"status":{"type":"string","description":"Per-machine guided job status, including pending while awaiting a prerequisite and blocked when a prerequisite failed."},"dns_from":{"type":"string","description":"Controller key bound to this member for this deployment."},"owned":{"type":"boolean","description":"Creation has been recorded for a provisioned machine. Existing targets always report false."},"mode":{"type":"string","enum":["create","existing"]}}}},"existing":{"type":"boolean","description":"Contains one or more in-place Operations jobs."}}
       },
       "linux-template": {
         "type": "object",
@@ -624,6 +721,8 @@
           "purpose": {"type": "string", "enum": ["vm","template"]},
           "source_kind": {"type": "string", "enum": ["cloud","iso","template"]},
           "edition": {"type": "string"}, "password_login": {"type": "boolean"},
+          "domain_name": {"type":"string","description":"Forest DNS name for a saved controller or member."},
+          "join_user": {"type":"string","description":"Public short account name for a saved join. Supply a fresh join_password on each repeat."},
           "needs_key_source": {"type": "boolean","description":"For older Ubuntu builds, supply github_username or ssh_public_key again."}
         }
       },
@@ -651,7 +750,7 @@
         ]
       },
       "TaskSelection": {
-        "description": "Discover IDs and input types with GET /api/manage/tasks. For windows-domain-controller, supply one working Windows Server with Desktop Experience and params.domain_name (new forest DNS name) and params.dsrm_password (write-only restore password, 12–128 characters). The dangerous review requires risk confirmation. Success includes a verified local controller, directory shares, and both public desktop management shortcuts.",
+        "description": "Discover IDs and input types with GET /api/manage/tasks. For windows-domain-controller, supply one working Windows Server with Desktop Experience and params.domain_name (new forest DNS name) and params.dsrm_password (write-only restore password, 12–128 characters). For windows-domain-member supply domain_name, join_user (short account name, up to 64 characters) and a write-only join_password (12–128 characters) for one VM. Both tasks require risk confirmation and prohibit scheduling. A controller and a join require separate machines. Pack authoring accepts public values only and prompts for the passwords during local setup.",
         "type": "object",
         "properties": {
           "id": {
@@ -975,7 +1074,8 @@
             "maximum": 1048576
           },
           "backup_storage": {
-            "type": "string"
+            "type": "string",
+            "description": "Required for backup. Choose a storage ID that supports backups on every target node."
           },
           "snapshot": {
             "type": "string"
@@ -1540,6 +1640,39 @@
           }
         }
       },
+      "ActivityJob": {
+        "allOf": [
+          {"$ref":"#/components/schemas/JobSummary"},
+          {
+            "type":"object",
+            "required":["display_name"],
+            "properties":{
+              "display_name":{"type":"string","description":"Operation label shown in Activity."},
+              "summary_unavailable":{"type":"boolean","description":"True when stored job inputs could not be read. The target is empty."},
+              "wait_deadline":{"type":"number","description":"Guest setup deadline in Unix seconds for a waiting job with a saved checkpoint."},
+              "prerequisites_remaining":{"type":"integer","minimum":1,"description":"Number of prerequisites still to succeed for a queued job. Omitted if zero."},
+              "operation":{"type":"string"},
+              "server_id":{"type":"string","nullable":true},
+              "lab_run_id":{"type":"string","description":"Deployment ID. Check server_id before opening it on the selected host."},
+              "targets":{"type":"array","description":"Reviewed management targets or lab power changes without login details. Excludes unchanged and existing power roles.","items":{
+                "type":"object","properties":{"node":{"type":"string"},"vmid":{"type":"integer"},"name":{"type":"string"}}
+              }}
+            }
+          }
+        ]
+      },
+      "ActivityPage": {
+        "type":"object",
+        "required":["jobs","older_active","next_before","counts"],
+        "properties":{
+          "jobs":{"type":"array","maxItems":100,"items":{"$ref":"#/components/schemas/ActivityJob"}},
+          "older_active":{"type":"array","description":"Additional active jobs outside the first unfiltered page. Empty on filtered and subsequent pages.","items":{"$ref":"#/components/schemas/ActivityJob"}},
+          "next_before":{"type":"string","nullable":true,"description":"Use as before on the next request with the same filters. Null ends the results."},
+          "counts":{"type":"object","description":"Totals across the entire dashboard history, independent of the search and page.","required":["all","active","attention"],"properties":{
+            "all":{"type":"integer"},"active":{"type":"integer"},"attention":{"type":"integer"}
+          }}
+        }
+      },
       "JobSummary": {
         "type": "object",
         "required": [
@@ -1582,6 +1715,12 @@
             "type": "object",
             "description": "Non-secret target identifiers. Request playbooks and inventory are omitted."
           },
+          "operation": {"type":"string","description":"For lab-power jobs this is start or shutdown."},
+          "server_id": {"type":"string","nullable":true},
+          "lab_run_id": {"type":"string","description":"Original deployment ID on a lab power job."},
+          "targets": {"type":"array","description":"Changed targets requested in a lab power job.","items":{
+            "type":"object","properties":{"node":{"type":"string"},"vmid":{"type":"integer"},"name":{"type":"string"}}
+          }},
           "has_kickstart": {"type":"boolean","description":"Rocky Linux ISO job with a reusable redacted Kickstart file."},
           "has_preseed": {"type":"boolean","description":"Debian ISO job with a reusable redacted preseed file."},
           "has_autoinstall": {
@@ -1782,6 +1921,84 @@
     "/api/simple/labs/runs/{id}": {
       "get": {"summary":"Read lab deployment status","description":"Follow each job URL for installation and guest task results.","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Read lab deployment status","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabRun"}}}},"400":{"description":"Invalid input or resource unavailable"},"401":{"description":"Administrator authentication required"},"404":{"description":"Deployment unavailable on this server"}}}
     },
+    "/api/simple/labs/runs/{id}/power/plan": {
+      "post": {
+        "summary": "Review startup or graceful shutdown for one successful lab deployment",
+        "description": "Checks current power states and recorded creation identities. Startup follows the frozen dependency order. Shutdown reverses it. Existing script targets are untouched. No jobs are submitted. A review expires in 30 minutes. A null id means no changes are needed.",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"string"}},
+          {"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}
+        ],
+        "requestBody": {"required":true,"content":{"application/json":{
+          "schema":{"type":"object","additionalProperties":false,"required":["operation"],
+            "properties":{"operation":{"type":"string","enum":["start","shutdown"]}}},
+          "example":{"operation":"start"}
+        }}},
+        "responses": {
+          "200":{"description":"All roles in the reviewed order","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabPowerReview"}}}},
+          "400":{"description":"Invalid operation or unexpected fields"},
+          "401":{"description":"Administrator authentication required"},
+          "404":{"description":"Deployment unavailable on this server"},
+          "409":{"description":"Stale server, unfinished or unsuccessful deployment, existing-only lab or unsafe, busy or unverifiable machine"},
+          "502":{"description":"Unable to check the selected host"}
+        }
+      }
+    },
+    "/api/simple/labs/runs/{id}/power/run": {
+      "post": {
+        "summary": "Queue the reviewed lab power changes once",
+        "description": "Confirm the exact plan for this deployment. Repeated confirmation returns the original job. One job rechecks creation records, identities, disks, names and states. It waits for each task and requested power state, without checking service readiness. Shutdown requests allow 120 seconds and never force a stop. Failure stops the remaining actions without rollback. Review afresh after inspection to retry.",
+        "parameters": [
+          {"name":"id","in":"path","required":true,"schema":{"type":"string"}},
+          {"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}
+        ],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["plan_id","confirmed"],
+          "properties":{"plan_id":{"type":"string","description":"Non-null id returned by the power review."},"confirmed":{"type":"boolean","enum":[true]}}
+        }}}},
+        "responses": {
+          "202":{"description":"Poll the returned job URL for the outcome","content":{"application/json":{"schema":{
+            "type":"object","required":["id","url"],"properties":{"id":{"type":"string"},"url":{"type":"string"}}
+          }}}},
+          "400":{"description":"Expired or mismatched plan, invalid body or missing confirmation"},
+          "401":{"description":"Administrator authentication required"},
+          "404":{"description":"Deployment unavailable on this server"},
+          "409":{"description":"Stale server or machines in use"}
+        }
+      }
+    },
+    "/api/simple/labs/runs/{id}/inspect": {
+      "post": {
+        "summary":"Check the deployment against live VM identities and preview cleanup",
+        "description":"Supply an empty JSON object and the selected server ID. Reads configuration and saved verification times. No guest login, changes or queued jobs.",
+        "parameters":[
+          {"name":"id","in":"path","required":true,"schema":{"type":"string"}},
+          {"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}
+        ],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false},"example":{}}}},
+        "responses":{
+          "200":{"description":"Read-only checks in deployment order","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabDeploymentCheck"}}}},
+          "400":{"description":"Invalid body"},"401":{"description":"Administrator authentication required"},
+          "404":{"description":"Deployment unavailable on this server"},"409":{"description":"Server disconnected or selection changed"},
+          "502":{"description":"Deployment inventory unavailable"}
+        }
+      }
+    },
+    "/api/simple/labs/runs/{id}/console": {
+      "get": {
+        "summary":"Recheck the deployed machine before opening its Proxmox console",
+        "parameters":[
+          {"name":"id","in":"path","required":true,"schema":{"type":"string"}},
+          {"name":"job_id","in":"query","required":true,"schema":{"type":"string"}}
+        ],
+        "responses":{
+          "302":{"description":"Open the matched running VM in Proxmox. Sign in to Proxmox there."},
+          "400":{"description":"No connected host"},"401":{"description":"Administrator authentication required"},
+          "404":{"description":"Unknown deployment or role job"},"409":{"description":"Cannot verify a running guest"},
+          "502":{"description":"Deployment inventory unavailable"}
+        }
+      }
+    },
     "/api/state": {
       "get": {
         "summary": "Live node, guest, storage, bridge and ISO inventory",
@@ -1792,6 +2009,24 @@
           "401": {
             "description": "Authentication required"
           }
+        }
+      }
+    },
+    "/api/activity": {
+      "get": {
+        "summary":"Search retained jobs and check the full active queue",
+        "description":"Read up to 100 matching summaries, newest first by creation time then job ID. No logs, scripts or login data. The default page includes older active jobs separately and supports conditional polling.",
+        "parameters":[
+          {"name":"filter","in":"query","description":"active includes queued, running and waiting. attention includes failed, interrupted and blocked.","schema":{"type":"string","enum":["all","active","attention"],"default":"all"}},
+          {"name":"q","in":"query","description":"Case-insensitive substring of job or deployment ID, action, operation, display name, status or a public target field.","schema":{"type":"string","maxLength":128}},
+          {"name":"before","in":"query","description":"Pass the previous page's next_before value.","schema":{"type":"string"}},
+          {"name":"If-None-Match","in":"header","description":"ETag from the unfiltered first page.","schema":{"type":"string"}}
+        ],
+        "responses":{
+          "200":{"description":"Job summaries and counts","headers":{"ETag":{"description":"Validator for the unfiltered first page","schema":{"type":"string"}}},"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ActivityPage"}}}},
+          "304":{"description":"First page, queue totals and older active jobs are unchanged"},
+          "400":{"description":"Unknown filter or cursor, or search text too long"},
+          "401":{"description":"Administrator authentication required"}
         }
       }
     },
@@ -1834,7 +2069,7 @@
       },
       "post": {
         "summary": "Queue an operation",
-        "description": "States include queued, waiting, running, succeeded, failed and interrupted. Only a checkpointed guest-readiness probe resumes after a restart. Inspect partial resources before retrying failed/interrupted jobs. Ansible is arbitrary administrator code execution. Generalization must precede template conversion.",
+        "description": "States include queued, waiting, running, succeeded, failed and interrupted. A checkpointed guest-readiness probe can resume after restart. Approved lab jobs that were never claimed remain queued subject to dependencies. A failed prerequisite blocks downstream jobs. Inspect partial resources before retrying failed or interrupted jobs. Ansible runs administrator code. Generalization must precede template conversion.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -2226,7 +2461,7 @@
       ],
       "get": {
         "summary": "List saved records (tasks includes built-ins)",
-        "description": "Credentials include is_build_default and indicators of saved material. Credential secrets are never returned. Schedules include last_status/last_job and public plan summary. Saved script bodies are visible to authenticated administrators.",
+        "description": "Credentials include is_build_default and indicators of saved material. Credential secrets are never returned. Schedules include last_status/last_job and public plan summary. Saved script bodies are visible to authenticated administrators. GET /api/manage/tasks provides parameters, input_types and defaults for compatible scripts, including the built-in dns_domain, domain_user and password types. example-win-join stages a desktop helper. windows-domain-member performs a reviewed join and verifies its secure channel.",
         "responses": {
           "200": {
             "description": "Record list",
@@ -2384,7 +2619,7 @@
     "/api/manage/plan": {
       "post": {
         "summary": "Resolve exact targets and freeze a reviewed operation",
-        "description": "Read-only Proxmox inspection. Returns id, exact targets, tasks, settings, notes and dangerous flag. Plan expires after 30 minutes. Saved tasks and group membership are frozen; later edits do not change this plan. Credentials are referenced and rotation invalidates execution. CPU/RAM and restore require stopped VMs.",
+        "description": "Read-only Proxmox inspection. Returns id, exact targets, tasks, settings, notes and dangerous flag. Plan expires after 30 minutes. Saved tasks and group membership are frozen. Credential rotation invalidates execution. CPU/RAM and restore require stopped VMs. Backup checks storage availability on every target node. The worker rechecks storage and VM identity before each snapshot-mode backup.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2401,11 +2636,29 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "id":{"type":"string"},
+                    "operation":{"type":"string"},
+                    "targets":{"type":"array","items":{"type":"object"}},
+                    "dangerous":{"type":"boolean"},
+                    "settings":{"type":"object","properties":{
+                      "backup_storage":{"type":"string"},
+                      "backup_destinations":{"type":"array","description":"Backup review only. Free space is a point-in-time reading. Shared capacity can appear on several nodes.","items":{
+                        "type":"object","required":["node","available_bytes","shared"],
+                        "properties":{
+                          "node":{"type":"string"},
+                          "available_bytes":{"type":"integer","nullable":true,"minimum":0},
+                          "shared":{"type":"boolean"}
+                        }
+                      }}
+                    }}
+                  }
                 }
               }
             }
           },
+          "502": {"description":"Proxmox or storage inventory unavailable"},
           "400": {
             "description": "Validation or confirmation failed"
           },
@@ -3210,12 +3463,16 @@
                     "properties": {"recipe_id":{"type":"string"},"job_id":{"type":"string"}},
                     "description": "Reuse a guided configuration. Provide a new name, optional quantity, fresh required guest password and renewed Windows template confirmation."
                   },
+                  "join_password": {
+                    "type":"string", "format":"password", "writeOnly":true, "minLength":12, "maxLength":128,
+                    "description":"Fresh domain join password for reuse of a saved member build. An initial build uses the task params."
+                  },
                   "dsrm_password": {
                     "type": "string", "format": "password", "writeOnly": true, "minLength": 12, "maxLength": 128,
                     "description": "Required when repeating a saved domain controller build. For an initial build, supply it inside the task params."
                   },
                   "domain_name": {
-                    "type": "string", "description": "Optional replacement forest DNS name when repeating a saved domain controller build."
+                    "type": "string", "description": "Optional replacement DNS name when repeating a saved domain controller or member build."
                   },
                   "os": {
                     "type": "string",
@@ -3755,12 +4012,28 @@
         }
       }
     },
+    "/api/simple/backup-coverage": {
+      "post": {
+        "summary": "Check for visible QEMU backup archives on each VM's node",
+        "description":"Send an empty object. Scans the enabled backup stores visible to the selected server account. Only active stores are read. Each shared store is read once on success. This on-demand scan queues no jobs and stores no report. Check node status before treating a missing archive as conclusive.",
+        "parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false},"example":{}}}},
+        "responses":{
+          "200":{"description":"Current node results and visible archive matches by VM ID","content":{"application/json":{"schema":{"$ref":"#/components/schemas/VMBackupCoverage"}}}},
+          "400":{"description":"Supply an empty JSON object"},
+          "401":{"description":"Administrator authentication required"},
+          "409":{"description":"Server disconnected or selection changed"},
+          "502":{"description":"Current machine inventory unavailable"}
+        }
+      }
+    },
     "/api/simple/resources": {
       "get": {
         "summary": "Refresh cluster resources for the machine inventory",
         "responses": {
           "200": {
-            "description": "Current Proxmox cluster resources"
+            "description": "Current Proxmox cluster resources. Filter by type node, storage, qemu or lxc. Read status, node, vmid, name and tags where present. Usage and limits in bytes are mem, maxmem, disk and maxdisk. CPU is a fraction of capacity and uptime is in seconds. Treat missing metrics as unknown. LXC is read-only.",
+            "content":{"application/json":{"schema":{"type":"array","items":{"type":"object"}}}}
           },
           "401": {
             "description": "Authentication required"

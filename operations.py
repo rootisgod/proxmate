@@ -40,6 +40,10 @@ class ManagementTrustError(ValueError):
     pass
 
 
+def is_task_id(value):
+    return isinstance(value, str) and value.startswith('UPID:') and len(value) > 5
+
+
 class Proxmox:
     def __init__(self, config=None):
         if config is None:
@@ -53,9 +57,13 @@ class Proxmox:
         self.session.verify = config['verify_tls']
         if not self.session.verify:
             requests.packages.urllib3.disable_warnings()
-        data = self.call('POST', 'access/ticket', username=config['username'], password=self.password)
-        self.session.cookies.set('PVEAuthCookie', data['ticket'])
-        self.session.headers['CSRFPreventionToken'] = data['CSRFPreventionToken']
+        try:
+            data = self.call('POST', 'access/ticket', username=config['username'], password=self.password)
+            self.session.cookies.set('PVEAuthCookie', data['ticket'])
+            self.session.headers['CSRFPreventionToken'] = data['CSRFPreventionToken']
+        except Exception:
+            self.session.close()
+            raise
 
     def call(self, method, path, **data):
         start=time.monotonic()
@@ -79,7 +87,7 @@ class Proxmox:
         return r.json()['data']
 
     def wait(self, node, upid, log, timeout=7200):
-        if not isinstance(upid, str) or not upid.startswith('UPID:'):
+        if not is_task_id(upid):
             return
         log('Proxmox task: ' + upid)
         end = time.monotonic() + timeout
@@ -165,8 +173,51 @@ def local_iso_inventory():
     return result
 
 
+@contextmanager
+def proxmox_session():
+    """Keep one authenticated connection for a read, including its error paths."""
+    client = Proxmox()
+    try:
+        yield client
+    finally:
+        client.session.close()
+
+
 def inventory(*, include_backups=True, only_node=None):
-    p = Proxmox()
+    with proxmox_session() as client:
+        return read_inventory(client, include_backups, only_node)
+
+
+def backup_stores(client, node):
+    """Return backup-capable storage visible to this account, including offline stores."""
+    rows = client.call('GET', f'nodes/{node}/storage', content='backup', enabled=1)
+    if not isinstance(rows, list):
+        raise ValueError('Backup storage list unavailable')
+    stores = []
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get('content'), str)
+                or not isinstance(row.get('storage'), str) or not row['storage']):
+            raise ValueError('Incomplete backup storage metadata')
+        if 'backup' in row['content'].split(',') and row.get('enabled',1):
+            stores.append(row)
+    return stores
+
+
+def backup_destination(client, node, name):
+    try:
+        stores = backup_stores(client, node)
+    except (RuntimeError, requests.RequestException, ValueError, KeyError) as exc:
+        diagnostics.event('backup.destination_failed', node=node, **diagnostics.failure(exc))
+        raise RuntimeError(f'Could not check backup storage on {node}. Check its connection and permissions.') from None
+    for store in stores:
+        if store['storage'] == name and store.get('active'):
+            free = store.get('avail')
+            return dict(node=node, available_bytes=free if type(free) is int and free>=0 else None,
+                        shared=bool(store.get('shared')))
+    raise ValueError(f'Backup storage {name} is unavailable on {node}. Choose an active backup destination.')
+
+
+def read_inventory(p, include_backups, only_node):
     nodes = p.call('GET', 'nodes')
     details = {}
     for n in nodes:

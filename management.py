@@ -14,12 +14,14 @@ from urllib.parse import urlparse
 from flask import jsonify, request
 import build_credentials
 import operations
-from guest_tasks import BUILTINS, DOMAIN_CONTROLLER, compile_task, run_guest, script_parameters, input_type_schema, selected_drive_letters, public_params
+from guest_tasks import (BUILTINS, DOMAIN_CHANGES, check_domain_changes, compile_task, run_guest,
+                         script_parameters, input_type_schema, selected_drive_letters, public_params)
 from script_library import check_script, ScriptDiagnostic
 from task_recovery import TaskProgress
 from vm_config import configured_platform, lab_machine_identity, machine_identity, reviewed_target_identity
 
 KINDS = {'credentials', 'connections', 'tasks', 'groups', 'recipes', 'schedules'}
+REVIEW_SECONDS = 1800
 OPS = {'tasks', 'readiness', 'start', 'shutdown', 'stop', 'resize', 'backup', 'snapshot', 'restore'}
 
 
@@ -50,6 +52,13 @@ def target(value):
 
 
 def target_id(value): return value['node'] + ':' + str(value['vmid'])
+
+
+def verified_login_time(binding, identity, revision):
+    if (identity and binding.get('machine_identity') == identity and
+            revision is not None and binding.get('credential_revision') == revision):
+        return binding.get('verified_at')
+    return None
 
 
 ADDRESS_MISMATCH = 'Configured endpoint does not match guest-agent IP addresses'
@@ -331,14 +340,14 @@ class Manager:
                 if value['tasks']:
                     for selection in self.task_selection(value['tasks']):
                         if public_params(selection)!=selection['params']:
-                            raise ValueError('Use a guided saved build or supply the restore password in Operations. Advanced recipes cannot store secret task inputs.')
+                            raise ValueError('Use a guided saved build or supply the password in Operations. Advanced recipes cannot store secret task inputs.')
                 value['credential_id'] = d.get('credential_id') or ''
                 if value['credential_id']: self.get('credentials', value['credential_id'])
             if kind == 'schedules':
                 plan = self.load_plan(d['plan_id']) if d.get('plan_id') else old.get('plan')
                 if plan and plan.get('recovery'): raise ValueError('Recovery applies once to the original machine.')
-                if plan and any(s['item']['id']==DOMAIN_CONTROLLER for s in plan.get('tasks',[])):
-                    raise ValueError('Review domain controller promotion as a one-time operation.')
+                if plan and any(s['item']['id'] in DOMAIN_CHANGES for s in plan.get('tasks',[])):
+                    raise ValueError('Review domain promotion or membership as a one-time operation.')
                 if not plan or plan['operation'] not in ('tasks', 'backup', 'shutdown', 'start', 'readiness'): raise ValueError('Review a task, backup, start, shutdown or readiness plan first')
                 if d.get('confirmed') is not True: raise ValueError('Confirm the exact scheduled targets and operation')
                 if plan['dangerous'] and d.get('risk_confirmed') is not True: raise ValueError('Confirm risky tasks explicitly')
@@ -372,8 +381,13 @@ class Manager:
 
     def create_plan(self, d, *, selections=None, recovery=None):
         plan = self.review_operation(d,selections=selections,recovery=recovery)
+        # Free space is a point-in-time hint, not a reservation or a saved schedule setting.
+        destinations = plan.pop('backup_destinations', None)
         with self.db() as con:
-            return self.store_plan(con, plan)
+            review = self.store_plan(con, plan)
+        if destinations:
+            review['settings']['backup_destinations'] = destinations
+        return review
 
     def store_plan(self, con, plan):
         ident = uuid.uuid4().hex
@@ -399,8 +413,7 @@ class Manager:
                     group_credentials[target_id(t)] = group['credential_id']
         chosen = targets(chosen)
         if selections is None: selections = self.task_selection(d.get('tasks')) if op=='tasks' else []
-        if any(s['item']['id']==DOMAIN_CONTROLLER for s in selections) and len(chosen)!=1:
-            raise ValueError('Choose one Windows Server for the first domain controller.')
+        check_domain_changes(selections, len(chosen))
         drive_letters=selected_drive_letters(selections)
         discovered = discovered or {}
         p = client if client is not None else operations.Proxmox()
@@ -414,13 +427,18 @@ class Manager:
             plan['dangerous'] |= bool(recovery['started'] or recovery['template_build'] or
                                       any(s['item']['id']=='prepare-created-volume' for s in selections))
         if op=='resize': plan.update(cores=number(d.get('cores'),1,128), memory=number(d.get('memory'),512,1048576))
-        if op=='backup': plan['backup_storage'] = word(d.get('backup_storage'), 'backup storage')
+        if op=='backup':
+            plan['backup_storage'] = word(d.get('backup_storage'), 'backup storage')
+            plan['backup_destinations'] = [operations.backup_destination(p, node, plan['backup_storage'])
+                                           for node in sorted({t['node'] for t in chosen})]
         if op=='restore': plan['snapshot'] = word(d.get('snapshot'), 'snapshot name')
         if op=='snapshot': plan['snapshot'] = 'proxmate-' + uuid.uuid4().hex[:16]
         for t in chosen:
             guest = next((r for r in resources if r.get('vmid')==t['vmid'] and r.get('node')==t['node'] and r.get('type')=='qemu' and not r.get('template')), None)
             if not guest: raise ValueError('Choose existing QEMU VMs, not templates or containers: ' + target_id(t))
             cfg = p.call('GET', f'nodes/{t["node"]}/qemu/{t["vmid"]}/config')
+            if op=='backup' and (cfg.get('template') or cfg.get('name') and guest.get('name') != cfg['name']):
+                raise ValueError('The VM name or template status changed. Refresh inventory and review again.')
             if lab_existing and (guest.get('status')!='running' or cfg.get('template') or not lab_machine_identity(cfg)):
                 raise ValueError('Choose a running non-template QEMU VM with a stable UUID.')
             t.update(name=guest.get('name',''), identity=self.identity(cfg))
@@ -477,7 +495,7 @@ class Manager:
 
     def load_plan(self, ident):
         with self.db() as con: row = con.execute('SELECT * FROM plans WHERE id=?', (ident,)).fetchone()
-        if not row or row['created'] < time.time()-1800: raise ValueError('Review plan expired; review again')
+        if not row or row['created'] < time.time()-REVIEW_SECONDS: raise ValueError('Review plan expired; review again')
         return self.decode(row['value'])
 
     def enqueue(self, plan, job_id):
@@ -544,13 +562,17 @@ class Manager:
                     start, end = plan['execution_window']
                     if not start <= datetime.fromtimestamp(time.time(),timezone.utc).hour < end:
                         raise ValueError('Maintenance window closed; target skipped without changes')
+                op = plan['operation']
+                if op=='backup':
+                    operations.backup_destination(p, t['node'], plan['backup_storage'])
                 resource = next((r for r in p.resources() if r.get('vmid')==t['vmid'] and r.get('node')==t['node'] and r.get('type')=='qemu' and not r.get('template')),None)
                 if not resource: raise ValueError('Target missing, migrated or converted to template; review again')
                 cfg = p.call('GET',prefix+'/config')
+                if op=='backup' and cfg.get('template'):
+                    raise ValueError('VM became a template. Refresh inventory and review again.')
                 if self.identity(cfg) != t['identity']: raise ValueError('VM identity or disks changed since review; review again')
                 if plan.get('lab_existing') and (cfg.get('template') or not lab_machine_identity(cfg)):
                     raise ValueError('The existing machine no longer has its reviewed VM identity.')
-                op = plan['operation']
                 def task(path, **args): p.wait(t['node'],p.call('POST',prefix+path,**args),log)
                 if op in ('tasks','readiness'):
                     b = t['connection']; cred = self.get('credentials',b['credential_id'])
@@ -570,7 +592,11 @@ class Manager:
                             if letters:
                                 from winrm_setup import check_letters, used_drive_letters
                                 check_letters(letters,used_drive_letters(p,t,cfg))
-                            steps=compile_task(selection['item'],selection['params'])
+                            controller = None
+                            if 'lab_dns' in selection:
+                                from lab_domain import resolve_controller
+                                controller = resolve_controller(self, p, selection['lab_dns'], t, cfg)
+                            steps=compile_task(selection['item'],selection['params'],controller=controller)
                             if track: self.progress.mark(job_id,label,index,completed=False)
                             run_guest(b,cred,steps,log)
                             if track: self.progress.mark(job_id,label,index,completed=True)
@@ -581,7 +607,11 @@ class Manager:
                     p.wait(t['node'],p.call('PUT',prefix+'/config',cores=plan['cores'],sockets=1,memory=plan['memory'],digest=cfg['digest']),log)
                     log(label+' CPU/RAM saved; effective on next start.')
                 elif op=='backup':
-                    p.wait(t['node'],p.call('POST',f'nodes/{t["node"]}/vzdump',vmid=t['vmid'],storage=plan['backup_storage'],mode='snapshot',compress='zstd'),log)
+                    upid = p.call('POST',f'nodes/{t["node"]}/vzdump',vmid=t['vmid'],
+                                  storage=plan['backup_storage'],mode='snapshot',compress='zstd')
+                    if not operations.is_task_id(upid):
+                        raise RuntimeError('No backup task ID was returned. Inspect Proxmox before trying again.')
+                    p.wait(t['node'],upid,log)
                 elif op=='snapshot': task('/snapshot',snapname=plan['snapshot'],vmstate=0)
                 elif op=='restore':
                     if resource.get('status')!='stopped': raise ValueError('Guest must remain stopped before snapshot restore')
@@ -654,6 +684,7 @@ def register(app, db, encode, decode):
         d = request.get_json()
         if not isinstance(d, dict): raise ValueError('Submission must be a JSON object')
         plan = manager.load_plan(d.get('plan_id'))
+        if plan.get('operation') not in OPS: raise ValueError('Choose a management operation plan')
         if d.get('confirmed') is not True: raise ValueError('Confirm the exact reviewed targets')
         if plan['dangerous'] and d.get('risk_confirmed') is not True: raise ValueError('Explicitly confirm the destructive operation or trusted script')
         return jsonify(manager.enqueue(plan,d['plan_id'])),202

@@ -21,16 +21,21 @@ def lab(service, monkeypatch):
             self.status = 'running'
             self.changed = False
             self.fail_snapshot = False
+            self.missing_ticket = False
+            self.storage = [dict(storage='local', content='iso,backup', active=1, avail=90*1024**3, shared=0)]
         def resources(self): return [dict(type='qemu',vmid=i,node='pve',name='guest-'+str(i),status=self.status) for i in (201,202)]
         def call(self, method, path, **kw):
             if method=='GET':
+                if path.endswith('/storage'):
+                    assert kw == dict(content='backup', enabled=1)
+                    return self.storage
                 if path.endswith('/config'): return {'smbios1':'uuid='+('new' if self.changed else path),'digest':'abc'}
                 if '/agent/' in path: return {'result':[{'ip-addresses':[{'ip-address-type':'ipv4','ip-address':'192.0.2.20'}]}]}
                 if path.endswith('/snapshot'): return [{'name':'current'},{'name':'before'}]
                 raise AssertionError(path)
             self.writes.append((method,path,kw))
             if path.endswith('/snapshot') and self.fail_snapshot: raise RuntimeError('Snapshot unsupported')
-            return 'UPID:fake'
+            return None if self.missing_ticket else 'UPID:fake'
         def wait(self,*args): pass
     fake = FakePVE()
     monkeypatch.setattr(management.operations,'Proxmox',lambda:fake)
@@ -155,17 +160,22 @@ def test_standalone_review_returns_exact_library_sources_in_order(lab):
     assert not fake.writes and not runs
 
 
-def test_first_domain_controller_reviews_and_runs_with_a_write_only_password(lab):
+@pytest.mark.parametrize('member', [False, True], ids=['controller','member'])
+def test_first_domain_controller_reviews_and_runs_with_a_write_only_password(lab, member):
     app,c,h,fake,runs=lab
     setup_guest(app)
     secret='P@ss {{ 7*7 }} " #123!'
-    params=dict(domain_name='ad.example.test',dsrm_password=secret)
+    visible=dict(domain_name='ad.example.test')
+    if member:
+        visible['join_user']='LabJoin'
+    password='join_password' if member else 'dsrm_password'
+    params={**visible,password:secret}
     targets=[dict(node='pve',vmid=201)]
-    script=dict(id='windows-domain-controller',params=params)
+    script=dict(id='windows-domain-member' if member else 'windows-domain-controller',params=params)
     payload=dict(targets=targets,tasks=[script])
     review=c.post('/api/simple/existing-plan',json=payload,headers=h)
     assert review.status_code==200 and secret not in review.text
-    assert review.json['dangerous'] and review.json['tasks'][0]['params']=={'domain_name':'ad.example.test'}
+    assert review.json['dangerous'] and review.json['tasks'][0]['params']==visible
     frozen=app.manager.load_plan(review.json['id'])
     assert frozen['tasks'][0]['item']['builtin'] and frozen['tasks'][0]['params']==params
     assert c.post('/api/manage/run',json=dict(plan_id=review.json['id'],confirmed=True),headers=h).status_code==400
@@ -174,23 +184,29 @@ def test_first_domain_controller_reviews_and_runs_with_a_write_only_password(lab
     with pytest.raises(ValueError,match='one Windows Server'):
         app.manager.create_plan(dict(operation='tasks',tasks=[script],targets=targets+[dict(node='pve',vmid=202)]))
     for key,bad in [('domain_name','lab'),('domain_name','192.0.2.1'),('domain_name','bad-.example'),
-                    ('dsrm_password','short'),('dsrm_password','bad\npassword-1234')]:
+                    (password,'short'),(password,'bad\npassword-1234')]:
         response=c.post('/api/simple/existing-plan',json=dict(payload,tasks=[dict(script,params={**params,key:bad})]),headers=h)
         assert response.status_code==400 and secret not in response.text
     log=[]
     app.manager.execute(frozen,log.append)
     assert secret not in '\n'.join(log) and not fake.writes
     steps=runs[-1][2]
-    promotion,=[s for s in steps if 'microsoft.ad.domain' in s]
-    assert promotion['microsoft.ad.domain']['reboot'] and promotion['microsoft.ad.domain']['install_dns']
-    assert base64.b64decode(promotion['vars']['dsrm_encoded']).decode()==secret and promotion['no_log']
-    assert not any('dsrm_encoded' in s.get('vars',{}) for s in steps if s is not promotion)
+    module='microsoft.ad.membership' if member else 'microsoft.ad.domain'
+    encoded='join_encoded' if member else 'dsrm_encoded'
+    change,=[s for s in steps if module in s]
+    assert change[module]['reboot']
+    if member:
+        assert steps[0]['vars']['controller_address']==''
+    else:
+        assert change[module]['install_dns']
+    assert base64.b64decode(change['vars'][encoded]).decode()==secret and change['no_log']
+    assert not any(encoded in s.get('vars',{}) for s in steps if s is not change)
     cfg=fake.call('GET','nodes/pve/qemu/201/config')
     app.manager.put('builds',dict(id='test-build',created=1,node='pve',vmid=201,
                                   machine_identity=management.machine_identity(cfg),tasks=[]))
     app.lifecycle.record_tasks(frozen,'test-job')
     history=app.manager.get('builds','test-build')['tasks'][0]
-    assert history['tasks'][0]['params']=={'domain_name':'ad.example.test'}
+    assert history['tasks'][0]['params']==visible
 
 
 def test_changed_identity_and_rotated_credentials_abort_before_guest_tasks(lab):
@@ -203,6 +219,63 @@ def test_changed_identity_and_rotated_credentials_abort_before_guest_tasks(lab):
     app.manager.save('credentials',dict(cred,password='rotated',username='admin'))
     with pytest.raises(RuntimeError): app.manager.execute(app.manager.load_plan(p['id']),lambda _:None)
     assert not runs
+
+
+@pytest.mark.parametrize('case', ['normal','offline','changed','missing-ticket'])
+def test_inventory_backup_review_storage_confirmation_and_rechecks(lab, case):
+    app,client,auth,pve,guest_runs = lab
+    guide = (Path(app.app.static_folder)/'llms.txt').read_text(encoding='utf8')
+    section = guide.split('## Check capacity and back up VMs',1)[1]
+    draft = json.loads(section.split('```json',1)[1].split('```',1)[0])
+    assert draft == dict(operation='backup',targets=[dict(node='pve',vmid=i) for i in (201,202)],backup_storage='local')
+    assert client.post('/api/manage/plan', json={**draft,'backup_storage':'other'}, headers=auth).status_code==400
+    review = client.post('/api/manage/plan', json=draft, headers=auth)
+    assert review.status_code==200, review.json
+    assert review.json['settings']==dict(backup_storage='local',backup_destinations=[
+        dict(node='pve',available_bytes=90*1024**3,shared=False)])
+    assert [row['name'] for row in review.json['targets']]==['guest-201','guest-202']
+    assert not pve.writes and not app.run_next_job()
+    body = dict(plan_id=review.json['id'])
+    assert client.post('/api/manage/run', json=body, headers=auth).status_code==400
+    body['confirmed'] = True
+    job = client.post('/api/manage/run',json=body,headers=auth)
+    assert job.status_code==202, job.json
+    assert client.post('/api/manage/run',json=body,headers=auth).json==job.json
+    assert not pve.writes
+    if case=='offline': pve.storage[0]['active']=0
+    if case=='changed': pve.changed=True
+    if case=='missing-ticket': pve.missing_ticket=True
+    assert app.run_next_job() and not app.run_next_job() and not guest_runs
+    detail = client.get(job.json['url'], headers=auth).json
+    if case=='normal':
+        assert detail['status']=='succeeded'
+        assert pve.writes==[('POST','nodes/pve/vzdump',dict(vmid=i,storage='local',mode='snapshot',compress='zstd'))
+                            for i in (201,202)]
+    elif case=='missing-ticket':
+        assert detail['status']=='failed' and 'No backup task ID' in detail['log']
+        assert len(pve.writes)==2
+    else:
+        assert detail['status']=='failed' and not pve.writes
+
+
+def test_stale_cluster_name_or_new_template_blocks_backup_before_post(lab,monkeypatch):
+    app,client,auth,pve,_ = lab
+    original=pve.call
+    config={}
+    def changed_config(method,path,**params):
+        result=original(method,path,**params)
+        return dict(result,**config) if path.endswith('/config') else result
+    monkeypatch.setattr(pve,'call',changed_config)
+    draft=dict(operation='backup',targets=[dict(node='pve',vmid=201)],backup_storage='local')
+    config['name']='replacement'
+    assert client.post('/api/manage/plan',json=draft,headers=auth).status_code==400
+    config['name']='guest-201'
+    review=client.post('/api/manage/plan',json=draft,headers=auth)
+    assert review.status_code==200
+    job=client.post('/api/manage/run',json=dict(plan_id=review.json['id'],confirmed=True),headers=auth)
+    config['template']=1
+    assert app.run_next_job()
+    assert client.get(job.json['url'],headers=auth).json['status']=='failed' and not pve.writes
 
 
 def test_bulk_shutdown_never_forces_and_continues_after_failure(lab,monkeypatch):

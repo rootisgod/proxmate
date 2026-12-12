@@ -17,14 +17,23 @@ from script_library import EXAMPLES, validate_script
 
 SERVICE_STATE_INPUT = {'state': {'type': 'choice', 'choices': ['started', 'stopped', 'restarted']}}
 DOMAIN_CONTROLLER = 'windows-domain-controller'
+DOMAIN_MEMBER = 'windows-domain-member'
+DOMAIN_CHANGES = (DOMAIN_CONTROLLER, DOMAIN_MEMBER)
 
 BUILTINS = [
     dict(id=DOMAIN_CONTROLLER, name='Set up a Windows domain controller', platform='windows', kind='ansible', builtin=True,
-         description='Create the first controller and DNS for a new forest on one standalone Windows Server with Desktop Experience. Use the built-in Administrator login. Windows restarts, then both management consoles appear on the public desktop.',
+         description='Create the first domain controller (DC) and DNS for a new Active Directory forest on one standalone Windows Server with Desktop Experience. Use the built-in Administrator login. Windows restarts, then both management consoles appear on the public desktop.',
          dangerous=True, parameters={'domain_name': 'New forest DNS name (e.g. lab.example.test)',
                                      'dsrm_password': 'Directory Services Restore Mode (DSRM) password'},
          input_types={'domain_name': {'type': 'dns_domain'}, 'dsrm_password': {'type': 'password'}},
          body=Path(__file__).with_name('windows_domain.yml').read_text(encoding='utf-8')),
+    dict(id=DOMAIN_MEMBER, name='Join a Windows domain', platform='windows', kind='ansible', builtin=True,
+         description='Join one computer to Active Directory, restart if needed and verify the secure channel. Its DNS must already find the domain. Use an account allowed to join computers.',
+         dangerous=True, parameters={'domain_name': 'Domain DNS name', 'join_user': 'Domain join account (name only)',
+                                     'join_password': 'Domain join account password'},
+         input_types={'domain_name': {'type': 'dns_domain'}, 'join_user': {'type': 'domain_user'},
+                      'join_password': {'type': 'password'}},
+         body=Path(__file__).with_name('windows_member.yml').read_text(encoding='utf-8')),
     dict(id='install-chocolatey', name='Install Chocolatey', platform='windows', description='Install the Chocolatey package manager.', parameters={}),
     dict(id='chocolatey-package', name='Install a Chocolatey package', platform='windows', description='Install a named package without allowing checksum bypass.', parameters={'package': 'Package ID, e.g. 7zip'}),
     dict(id='windows-feature', name='Install a Windows Server feature (restart if needed)', platform='windows', description='Install a role or feature with its management tools. Restart automatically if required.', parameters={'feature':'Feature name, e.g. Web-Server'}),
@@ -66,7 +75,12 @@ def validate_input(key,value,spec):
     kind=spec.get('type')
     if kind=='password':
         if not isinstance(value,str) or not 12<=len(value)<=128 or any(ord(c)<32 or ord(c)==127 for c in value):
-            raise ValueError('Supply a 12–128 character restore password without control characters.')
+            purpose = 'join account' if key == 'join_password' else 'restore'
+            raise ValueError(f'Supply a 12–128 character {purpose} password without control characters.')
+        return
+    if kind=='domain_user':
+        if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', value):
+            raise ValueError('Enter the join account name without its domain, for example LabJoin.')
         return
     if kind=='dns_domain':
         label=r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
@@ -87,6 +101,15 @@ def public_params(selection):
     return {k:v for k,v in selection['params'].items() if types.get(k,{}).get('type')!='password'}
 
 
+def check_domain_changes(selections, count, *, template=False):
+    changes = [s['item']['id'] for s in selections if s['item']['id'] in DOMAIN_CHANGES]
+    if DOMAIN_MEMBER in changes and len(changes) != 1:
+        raise ValueError('Choose one domain join per machine. Keep the controller and member on separate machines.')
+    if changes and (count != 1 or template):
+        role = 'the first domain controller' if DOMAIN_CONTROLLER in changes else 'a domain join'
+        raise ValueError(f'Choose one Windows Server VM for {role}.')
+
+
 def selected_drive_letters(selections):
     return {s['params'][key] for s in selections for key,spec in s['item'].get('input_types',{}).items()
             if spec['type']=='drive'}
@@ -104,7 +127,7 @@ def script_parameters(schema, defaults):
     return schema,defaults
 
 
-def compile_task(item, params):
+def compile_task(item, params, *, controller=None):
     if not isinstance(params, dict) or set(params) != set(item.get('parameters', {})):
         raise ValueError('Supply exactly the parameters listed for ' + item['name'])
     for key, value in params.items():
@@ -112,13 +135,19 @@ def compile_task(item, params):
     if item['id'] in ('linux-service','windows-service') and 'state' in params and params['state'] not in ('started', 'stopped', 'restarted'):
         raise ValueError('Service state must be started, stopped or restarted')
     ident = item['id']
-    if ident == DOMAIN_CONTROLLER:
+    if ident in DOMAIN_CHANGES:
         tasks=yaml.safe_load(item['body'])
         for task in tasks:
             task['vars']={'domain_name':params['domain_name']}
+            if task.get('register') == 'member_preflight':
+                task['vars'].update(controller_address=controller['address'] if controller else '',
+                                    controller_name=controller['name'] if controller else '')
             if 'microsoft.ad.domain' in task:
                 # Keep arbitrary password characters literal across the Ansible template boundary.
                 task['vars']['dsrm_encoded']=base64.b64encode(params['dsrm_password'].encode()).decode()
+            if 'microsoft.ad.membership' in task:
+                task['vars'].update(join_user=params['join_user'],
+                                    join_encoded=base64.b64encode(params['join_password'].encode()).decode())
         return tasks
     if item.get('kind') in ('windows-setup','ubuntu-setup','linux-setup'): return copy.deepcopy(item['steps'])
     if ident == 'install-chocolatey': return [{'chocolatey.chocolatey.win_chocolatey': {'name': 'chocolatey', 'state': 'present'}}]

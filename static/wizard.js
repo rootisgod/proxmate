@@ -37,7 +37,7 @@ function collectWizard() {
 function showWizardStep() {
   const d=wizard.draft, cat=wizard.catalog, step=wizard.step, detail=state.details[d.node];
   $('#wizard-error').textContent='';
-  $('#wizard-steps').innerHTML=['Source','Guest settings','Hardware & network','Review'].map((name,i)=>`<li ${i===step?'aria-current="step"':''}><span>${i+1}</span>${name}</li>`).join('');
+  renderWizardSteps($('#wizard-steps'),step,['Source','Guest settings','Hardware & network','Review']);
   $('#wizard-back').hidden=step===0; $('#wizard-next').textContent=step===3?'Create from this plan':'Continue →';
   $('#wizard-download').hidden=!(step===3&&d.kind==='windows');
   let html='';

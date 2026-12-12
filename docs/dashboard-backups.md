@@ -9,10 +9,16 @@ Protect the work stored in the dashboard and let an administrator move reusable 
 | Complete dashboard | All persistent application database tables, including scripts, credentials and defaults, server connection and archives, guest bindings, builds, answers, schedules, policies and job history | Replace the destination dashboard in one SQLite transaction. Re-encrypt secrets with the destination key, disconnect the recovered server, disable schedules and policies, interrupt unfinished work and invalidate outstanding execution approvals. |
 | Portable configuration | Custom library scripts, current lab packs with their embedded scripts, and saved guided builds with portable snapshots | Preview each item, select new definitions and merge them. A saved build becomes a single-machine lab so the operator can choose destination media, placement and logins at deployment. Retain existing definitions and report name conflicts. Show saved builds missing portable snapshots. |
 
+A Windows domain lab uses the existing records and backup format. Its domain name, join account name, ordered steps, frozen desktop helper or versioned member task and password prompts are portable definitions. The deployment’s optional `dns_from` choice and the controller relationship in encrypted task checkpoints are complete recovery data. Resolved IPs, credentials, job IDs and approvals stay out of portable definitions. The worker checks the deployment and both VM identities again before resolving DNS on a reviewed continuation. Older runs without a DNS binding keep their network DNS.
+
 1. Add a versioned, size-bounded, passphrase-encrypted file format and authenticated export, preview and restore endpoints. Use the existing database, lab-pack reader and script validation. No uploaded SQL or filesystem paths are executed.
 2. Bind the preview to the encrypted file and destination state. Require explicit confirmation, dashboard password for full export and replacement, and an idle destination before replacement. Keep preview free of writes. Recheck inside the restore transaction.
 3. Add download and restore workflows to the dashboard, Help and API docs. Keep files and passphrases out of logs, browser storage and server-side staging.
 4. Verify full recovery with different encryption keys, portable migration between different server IDs, conflict handling, stale previews, wrong passwords, tampering and rollback. Exercise the published image locally before live deployment.
+
+Lab power jobs belong to **complete dashboard recovery**. Their encrypted job payloads, original deployment links and logs remain in job history. Outstanding power and VM backup plans are invalidated on restore. Unfinished power changes and VM backups become interrupted and require inspection and fresh review before any new attempt. Portable configuration excludes these jobs, execution approvals, local machine bindings and current power states.
+
+Capacity readings, selection and backup scan results are temporary UI state. VM backup files stay on Proxmox storage. Neither dashboard export contains those archives or guest disks.
 
 ## Recover the same lab
 
@@ -20,7 +26,7 @@ Choose **Complete dashboard**, enter a backup passphrase of at least 12 characte
 
 On the destination, sign in, select the file, enter its passphrase and choose **Preview restore**. Check the source, counts and destination. Download the destination's own complete backup first if you might need to undo the replacement. Finish active jobs and disable enabled schedules and backup policies. Confirm replacement and supply the destination dashboard password. After restore, open **Server settings**, verify the recovered address and reconnect. Inspect any interrupted work on Proxmox before retrying it. Re-enable the schedules and policies you want.
 
-The destination keeps its dashboard password, API token, session and encryption keys. VM disks, ISO files, the Compose file, container environment, browser preferences and manually placed files in the data volume belong to the installation. Keep a separate CT or volume backup for those files and installation identity. Stop the old dashboard before enabling automation on its replacement.
+The destination keeps its dashboard password, API token, session and encryption keys. VM disks, ISO files, the Compose file, container environment, browser preferences (including the local `proxmate.appearance` choice of Dark, Light or System) and manually placed files in the data volume belong to the installation. Keep a separate CT or volume backup for those files and installation identity. Stop the old dashboard before enabling automation on its replacement.
 
 ## Move to another cluster
 

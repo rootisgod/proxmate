@@ -21,6 +21,22 @@ def example(ident, name, os_name, kind, description, body, *, parameters=None, d
 
 
 EXAMPLES = [
+    example('win-join', 'Prepare a domain join on the desktop', 'windows', 'ansible',
+            'Place Join-LabDomain.ps1 on the public desktop. An administrator runs it on the member to join and restart.',
+            r"""- name: Put the domain join script on the public desktop
+  ansible.windows.win_copy:
+    dest: 'C:\Users\Public\Desktop\Join-LabDomain.ps1'
+    content: |
+      $ErrorActionPreference = 'Stop'
+      $domain = '{{ proxmate_inputs.domain }}'
+      $computer = Get-CimInstance Win32_ComputerSystem
+      if ($computer.PartOfDomain) {
+        throw "This server already belongs to $($computer.Domain)."
+      }
+      $records = Resolve-DnsName -Type SRV -DnsOnly "_ldap._tcp.dc._msdcs.$domain."
+      if (!($records | Where-Object Type -eq 'SRV')) { throw "DNS cannot find a controller for $domain." }
+      Add-Computer -DomainName $domain -Credential (Get-Credential) -Restart
+""", parameters={'domain': 'Domain DNS name'}, defaults={'domain': 'lab.example.test'}),
     example('win-folder', 'Create a tools folder', 'windows', 'ansible',
             'Create a folder on C: if it is missing. The default is C:\\LabTools.',
             "- name: Create a tools folder\n"

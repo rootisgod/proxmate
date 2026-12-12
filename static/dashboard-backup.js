@@ -4,13 +4,13 @@ function renderDashboardBackup(){
   page.id='dashboard-backup-page';
   page.className='settings-workspace';
   page.innerHTML=title('Backup &amp; restore','Recover this dashboard or move your lab definitions to another cluster.')+
-    '<section class="panel server-panel"><h2>Create a backup</h2><form id="backup-download"><div class="form-grid">'+
+    '<section class="panel server-panel"><h2><span class="bi bi-download" aria-hidden="true"></span>Create a backup</h2><form id="backup-download"><div class="form-grid">'+
     '<label class="wide">Backup contents<select name="mode"><option value="full">Complete dashboard</option><option value="portable">Portable configuration</option></select></label>'+
     '<p class="wide subtle" id="backup-scope"></p><label>Backup passphrase<input type="password" name="passphrase" minlength="12" maxlength="256" required autocomplete="new-password"><small>At least 12 characters. Keep it with your recovery instructions.</small></label>'+
     '<label>Confirm passphrase<input type="password" name="repeat" required autocomplete="new-password"></label>'+
     '<label class="wide">Current dashboard password<input type="password" name="admin_password" autocomplete="current-password" required></label></div>'+
     '<p role="status" class="backup-feedback"></p><button class="primary">Download backup</button></form></section>'+
-    '<section class="panel server-panel"><h2>Restore a backup</h2><p>Choose a file to see its contents and how it affects this dashboard.</p>'+
+    '<section class="panel server-panel"><h2><span class="bi bi-arrow-counterclockwise" aria-hidden="true"></span>Restore a backup</h2><p>Choose a file to see its contents and how it affects this dashboard.</p>'+
     '<form id="backup-upload"><div class="form-grid"><label>Backup file<input type="file" name="file" accept=".proxmate" required></label>'+
     '<label>Backup passphrase<input type="password" name="passphrase" autocomplete="off" minlength="12" maxlength="256" required></label></div>'+
     '<p role="status" class="backup-feedback"></p><button>Preview restore</button></form><div id="restore-review"></div></section>';

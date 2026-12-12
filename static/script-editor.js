@@ -9,7 +9,7 @@ function libraryVisible(item) {
 }
 
 function scriptLibrary() {
-  const items = [...mg.tasks].sort((a,b) => a.name.localeCompare(b.name));
+  const items = [...mg.tasks].sort(scriptOrder);
   const option = (key,value,label) => '<option value="' + value + '"' + (libraryFilters[key] === value ? ' selected' : '') + '>' + label + '</option>';
   const filter = (key,label,any,choices) => '<label>' + label + '<select data-library-filter="' + key + '">' +
     option(key,'',any) + choices.map(([value,title]) => option(key,value,title)).join('') + '</select></label>';
@@ -26,22 +26,23 @@ function scriptLibrary() {
       '><div class="script-entry-info"><span class="script-file" aria-hidden="true" data-kind="' + esc(item.kind) + '">' +
       ({ansible:'YML',powershell:'PS1',shell:'SH'}[item.kind] || 'TASK') + '</span><div><h2>' + esc(item.name) +
       '</h2><small>' + esc(item.platform === 'windows' ? 'Windows' : 'Linux') + ' · ' + esc(scriptLanguage(item)) + ' · ' + origin +
-      '</small>' + (item.description && (origin !== 'Saved' || !item.description.startsWith('Saved administrator script')) ?
-        '<p>' + esc(item.description) + '</p>' : '') + '</div></div><div class="script-entry-actions">' +
-      '<button type="button" data-simple-task="' + id + '">Run script</button><button type="button" data-script-to-lab="' + id + '">Use in lab</button>' +
+      '</small>' + scriptDescription(item) + '</div></div><div class="script-entry-actions">' +
+      '<button type="button" data-simple-task="' + id + '"><span class="bi bi-terminal" aria-hidden="true"></span> Run script</button>' +
+      '<button type="button" data-script-to-lab="' + id + '"><span class="bi bi-diagram-3" aria-hidden="true"></span> Use in lab</button>' +
       (origin === 'Saved' ? mgButton('Edit','edit-tasks',item.id) : origin === 'Starter' ? mgButton('Save a copy','edit-tasks',item.id) : '') +
       (origin === 'Saved' ? '<details class="script-options"><summary aria-label="More actions for ' + esc(item.name) + '">More</summary>' +
         mgButton('Delete script','delete-tasks',item.id) + '</details>' : '') + '</div>' + details + '</article>';
   }).join('');
   const matched = items.filter(libraryVisible).length;
   return title('Script library','Reusable guest scripts for machine builds, labs and standalone runs.',
-    '<button type="button" class="primary" data-mg="new-tasks">New script</button>') +
+    '<button type="button" class="primary" data-mg="new-tasks"><span class="bi bi-plus-lg" aria-hidden="true"></span> New script</button>') +
     '<section class="script-catalog" aria-label="Scripts"><div class="script-filters"><label>Search scripts<input type="search" data-library-filter="query" value="' +
     esc(libraryFilters.query) + '" placeholder="Name, input or purpose" autocomplete="off"></label>' +
     filter('platform','Platform','All platforms',[['windows','Windows'],['linux','Linux']]) +
     filter('origin','Source','All sources',[['Saved','Saved scripts'],['Built-in','Built-in tasks'],['Starter','Starter scripts']]) +
     filter('language','Language','All languages',[...Object.entries(scriptFormats),['task','Guest task']]) +
-    '</div><p class="script-count" data-library-count role="status">' + matched + ' of ' + items.length + ' scripts</p>' +
+    '</div><div class="script-count"><span data-library-count role="status">' + matched + ' of ' + items.length + ' scripts</span>' +
+    '<button type="button" data-library-reset' + (Object.values(libraryFilters).some(Boolean) ? '' : ' hidden') + '>Clear filters</button></div>' +
     '<div class="script-entries">' + rows + '</div><p data-library-empty' + (matched ? ' hidden' : '') + '>' +
     (items.length ? 'No scripts match these filters.' : 'The library is empty. Create a script to use it in builds and runs.') + '</p></section>';
 }
@@ -58,10 +59,20 @@ function filterLibrary(event) {
   }
   document.querySelector('[data-library-count]').textContent = visible + ' of ' + mg.tasks.length + ' scripts';
   document.querySelector('[data-library-empty]').hidden = visible > 0;
+  document.querySelector('[data-library-reset]').hidden = !Object.values(libraryFilters).some(Boolean);
 }
 document.addEventListener('input',filterLibrary);
 document.addEventListener('change',filterLibrary);
 document.addEventListener('click',async event => {
+  if (event.target.closest('[data-library-reset]')) {
+    for (const control of document.querySelectorAll('[data-library-filter]')) {
+      libraryFilters[control.dataset.libraryFilter] = control.value = '';
+    }
+    const search = document.querySelector('[data-library-filter=query]');
+    search.dispatchEvent(new Event('input',{bubbles:true}));
+    search.focus();
+    return;
+  }
   const button = event.target.closest('[data-script-to-lab]');
   if (!button) return;
   try { await openLabDesigner(null,button.dataset.scriptToLab); }
@@ -84,7 +95,11 @@ function paramControl(spec,value,attrs,occupied=[],required=true){
   if(kind==='boolean')return '<input type="checkbox" '+attrs+(value==='true'?' checked':'')+'>';
   const needed=required?' required':'';
   if(kind==='password')return '<input type="password" autocomplete="new-password" minlength="12" maxlength="128" '+attrs+needed+'>';
-  if(kind==='dns_domain')return '<input type="text" autocapitalize="none" spellcheck="false" maxlength="253" placeholder="lab.example.test" '+attrs+needed+' value="'+esc(value??'')+'">';
+  if(kind==='dns_domain')return '<input type="text" autocapitalize="none" spellcheck="false" maxlength="253" placeholder="lab.example.test" '+
+    'pattern="(?:[A-Za-z0-9](?:[A-Za-z0-9\\-]{0,61}[A-Za-z0-9])?\\.)+(?![0-9]+$)[A-Za-z0-9](?:[A-Za-z0-9\\-]{0,61}[A-Za-z0-9])?" title="Enter a full domain name such as lab.example.test." '+
+    attrs+needed+' value="'+esc(value??'')+'">';
+  if(kind==='domain_user')return '<input type="text" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="LabJoin" '+
+    'pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}" title="Enter just the account name without the domain." '+attrs+needed+' value="'+esc(value??'')+'">';
   if(kind==='choice'||kind==='drive'){
     const choices=kind==='drive'?[...'DEFGHIJKLMNOPQRSTUVWXYZ']:spec.choices;
     return '<select '+attrs+needed+'><option value="">'+(required?'Choose…':'No default')+'</option>'+
@@ -95,6 +110,11 @@ function paramControl(spec,value,attrs,occupied=[],required=true){
       }).join('')+'</select>';
   }
   return '<input '+scriptValueAttrs+' '+attrs+needed+' value="'+esc(value??'')+'">';
+}
+
+function scriptInputNames(body) {
+  const pattern=/\bproxmate_inputs(?:\.([a-z][a-z0-9_]{0,39})\b|\[['"]([a-z][a-z0-9_]{0,39})['"]\])/g;
+  return [...new Set(Array.from(body.matchAll(pattern), match=>match[1]||match[2]))];
 }
 
 function bindScriptInputs(grid,record,edited) {
@@ -165,15 +185,43 @@ function bindScriptInputs(grid,record,edited) {
     }
   }
   for(const [key,label] of Object.entries(record.parameters||{}))addRow(key,label,scriptInputValue(record.defaults,key),scriptInputValue(record.input_types,key));
+  const detect=grid.querySelector('[data-detect-inputs]'), suggestion=grid.querySelector('[data-input-suggestion]');
+  const source=grid.form.elements.body;
+  function missingInputs() {
+    const declared = new Set([...rows.querySelectorAll('[data-field=key]')].map(k=>k.value));
+    return scriptInputNames(source.value).filter(key => !declared.has(key));
+  }
+  function suggest() {
+    const missing=missingInputs();
+    const secret=missing.some(key=>/password|passphrase|private_key|api_key|secret|credential|token/i.test(key));
+    const full=missing.length+rows.children.length>20;
+    suggestion.hidden=!missing.length;
+    detect.hidden=secret||full;
+    suggestion.querySelector('span').textContent=secret?'Script inputs are visible in reviews. Keep secrets out of named inputs.':
+      full?'A script can have up to 20 inputs.':'Found in source · '+missing.join(', ');
+  }
+  detect.onclick=()=>{
+    const first=rows.children.length;
+    for(const key of missingInputs()) {
+      if (rows.children.length>=20) break;
+      addRow(key,key[0].toUpperCase()+key.slice(1).replaceAll('_',' '));
+    }
+    suggest();validate();edited();
+    rows.children[first]?.querySelector('[data-field=label]').focus();
+  };
+  source.addEventListener('input',suggest);
+  rows.addEventListener('input',suggest);
+  suggest();
   add.onclick=()=>{
     addRow();
+    suggest();
     rows.lastElementChild.querySelector('input').focus();
     edited();
   };
   rows.onclick=e=>{
     if(!e.target.closest('[data-remove-input]'))return;
     const row=e.target.closest('.script-input-row'), next=row.nextElementSibling||row.previousElementSibling;
-    row.remove();add.disabled=false;validate();edited();
+    row.remove();add.disabled=false;validate();suggest();edited();
     (next?.querySelector('[data-field=key]')||add).focus();
   };
   function showError(e) {
@@ -197,28 +245,40 @@ function bindScriptInputs(grid,record,edited) {
   };
 }
 
-function editScript(record={}) {
-  const copy = Boolean(record.example);
-  const heading = copy?'Edit a starter copy':record.id?'Edit script':'New script';
-  mgDialog(heading,'<div class="script-settings">'+wf('name','Script name',record.name||'','text','required maxlength="100"')+
+function editScript(record={}, onCreated) {
+  const copy = Boolean(record.example || (onCreated && record.id));
+  const heading = copy?'Edit a script copy':onCreated?'New '+(record.platform==='windows'?'Windows':'Linux')+' script':record.id?'Edit script':'New script';
+  const name=copy && onCreated ? record.name.slice(0,93)+' (copy)' : record.name || '';
+  mgDialog(heading,'<div class="script-settings">'+wf('name','Script name',name,'text','required maxlength="100"')+
     ws('platform','Guest OS',[['windows','Windows'],['linux','Linux']],record.platform||'windows')+
     ws('kind','Language',Object.entries(scriptFormats),record.kind||'ansible')+'</div>'+
+    (onCreated?'<p class="script-destination">Save this script in the library and add it to the current machine. Keep passwords out of the source and inputs.</p>':'')+
     '<div class="script-workbench"><div class="code-toolbar"><strong>Source</strong>'+
     '<button type="button" data-find hidden>Find</button><button type="button" data-check>Check syntax</button></div>'+
     '<div data-code-host></div><textarea name="body" aria-label="Script source" spellcheck="false" rows="12">'+esc(record.body||'')+'</textarea>'+
     '<div class="code-status"><span data-check-result role="status"></span><span data-cursor>Ln 1, Col 1</span></div></div>'+
     '<p class="script-runtime" hidden>PowerShell on Linux requires pwsh on the guest.</p>'+
     '<fieldset class="script-inputs"><legend>Ansible inputs</legend>'+
-      '<div data-input-rows></div><div class="script-input-actions"><button type="button" data-add-input>Add input</button>'+
+      '<div data-input-rows></div><div data-input-suggestion hidden><span role="status"></span>'+
+      '<button type="button" data-detect-inputs>Add detected inputs</button></div>'+
+      '<div class="script-input-actions"><button type="button" data-add-input>Add input</button>'+
       '<small>Use <code>{{ proxmate_inputs.name }}</code> in a module argument.</small></div></fieldset>',
     async values => {
       const schema=readInputs();
       if (!form.reportValidity() || !await check()) return;
-      await saveRecord('tasks', {id:copy?undefined:record.id, name:values.name,
-        platform:values.platform, kind:values.kind, body:values.body, ...schema});
-    }, copy?'Save copy':'Save script');
+      const script = {name:values.name, platform:platform.value, kind:values.kind, body:values.body, ...schema};
+      if (!onCreated) return saveRecord('tasks',copy?script:{...script,id:record.id});
+      const saved = await api('manage/tasks',script);
+      if (mg && !mg.tasks.some(t => t.id === saved.id)) mg.tasks.push(saved);
+      if (!active()) return;
+      dialog.close();
+      onCreated(saved);
+    }, onCreated?'Save & add':copy?'Save copy':'Save script');
 
   const form = $('#manage-form'), dialog = $('#manage-dialog'), {body,platform,kind} = form.elements;
+  platform.disabled = !!onCreated;
+  form.elements.name.focus();
+  if(copy && onCreated)form.elements.name.select();
   const host = form.querySelector('[data-code-host]'), status = form.querySelector('[data-check-result]');
   const checkButton = form.querySelector('[data-check]'), find = form.querySelector('[data-find]');
   const grid=form.querySelector('.script-inputs');

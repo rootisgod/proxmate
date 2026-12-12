@@ -40,8 +40,20 @@ with tempfile.TemporaryDirectory() as tmp:
     client=app.app.test_client()
     assert client.get('/api/health').json['status']=='ok'
     assert client.get('/api/manage/credentials').status_code==401
+    assert client.get('/api/activity').status_code==401
     token=client.post('/api/login',json={'password':'isolated-test-only'}).json['csrf']
     headers={'X-CSRF-Token':token}
+    activity=client.get('/api/activity')
+    assert activity.json==dict(counts=dict(all=0, active=0, attention=0), jobs=[], older_active=[], next_before=None)
+    assert client.get('/api/activity',headers={'If-None-Match':activity.headers['ETag']}).status_code==304
+    assert client.get('/static/activity.js').status_code==200
+    assert client.get('/static/activity.css').status_code==200
+    for name in ('inventory.css','inventory.js','inventory-backups.js','lab-power.js'):
+        assert client.get('/static/'+name).status_code==200
+    assert client.post('/api/simple/backup-coverage',json={},headers=headers).status_code==409
+    assert client.post('/api/simple/labs/runs/unknown/power/plan',json={'operation':'start'},headers=headers).status_code==409
+    assert client.post('/api/simple/labs/runs/unknown/power/run',json={},headers=headers).status_code==409
+    assert client.post('/api/simple/labs/runs/unknown/inspect',json={},headers=headers).status_code==409
     cred=client.post('/api/manage/credentials',json={'name':'Test','platform':'windows','username':'admin','password':'Do-not-expose-123!'},headers=headers)
     assert cred.status_code==200 and cred.json['has_password'] and 'password' not in cred.json
     assert 'Do-not-expose' not in client.get('/api/manage/credentials').get_data(as_text=True)
@@ -59,7 +71,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert client.post('/api/simple/machine',json={'node':'test','vmid':201},headers=headers).status_code==409
     assert client.get('/static/editor-assets/code.js').status_code==200
     examples = [t for t in client.get('/api/manage/tasks').json if t.get('example')]
-    assert len(examples)==5
+    assert {'example-win-join', 'example-win-folder', 'example-win-report', 'example-linux-folder',
+            'example-linux-report', 'example-linux-shell'} <= {t['id'] for t in examples}
+    assert len({t['id'] for t in examples}) == len(examples)
     for example in examples:
         assert client.post('/api/manage/tasks/check',json=example,headers=headers).json=={'valid':True}
     broken = dict(platform='windows',kind='powershell',body='Get-Date\nif (')
@@ -84,12 +98,18 @@ with tempfile.TemporaryDirectory() as tmp:
             params={k:('started' if k=='state' else 'testpackage') for k in item['parameters']}
             if item['id']=='windows-domain-controller':
                 params={'domain_name':'lab.example.test','dsrm_password':'Fixture only 123!'}
+            if item['id']=='windows-domain-member':
+                params={'domain_name':'lab.example.test','join_user':'LabJoin','join_password':'Fixture only 456!'}
+            if item['id']=='example-win-join':
+                params={'domain':'lab.example.test'}
             steps=compile_task(item,params)
-            if item['id']=='windows-domain-controller':
+            if item['id'] in ('windows-domain-controller','windows-domain-member','example-win-join'):
                 from script_library import check_powershell
                 for step in steps:
                     if 'ansible.windows.win_powershell' in step:
                         check_powershell(step['ansible.windows.win_powershell']['script'])
+                    if 'ansible.windows.win_copy' in step:
+                        check_powershell(step['ansible.windows.win_copy']['content'])
             tasks.extend(steps)
         if platform=='windows':
             import windows_setup

@@ -2,8 +2,9 @@
 (() => {
   const key = 'proxmate.appearance';
   const system = window.matchMedia?.('(prefers-color-scheme: dark)');
-  const preference = value => value === 'dark' || value === 'light' ? value : 'system';
-  let mode = 'system';
+  // An absent or invalid setting means dark. System is a saved choice in its own right.
+  const preference = value => value === 'system' || value === 'light' ? value : 'dark';
+  let mode = 'dark';
   try { mode = preference(localStorage.getItem(key)); } catch { /* Storage may be disabled. */ }
 
   function apply() {
@@ -29,8 +30,7 @@
     mode = preference(event.target.value);
     apply();
     try {
-      if (mode === 'system') localStorage.removeItem(key);
-      else localStorage.setItem(key, mode);
+      localStorage.setItem(key, mode);
     } catch { /* The choice still applies for this tab. */ }
   });
 })();

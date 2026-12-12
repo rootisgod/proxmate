@@ -3,6 +3,7 @@ import io
 import os
 from pathlib import Path
 import subprocess
+from types import SimpleNamespace
 import zipfile
 from xml.etree import ElementTree as ET
 
@@ -66,7 +67,9 @@ def clone_lab(simple_lab,monkeypatch):
     source=dict(template=1,ostype='win11',smbios1='uuid=source',vmgenid='source',name='win-base',digest='abc',
                 net0='e1000=AA:BB:CC:DD:EE:FF,bridge=vmbr0',sata0='disks:base-9000-disk-0')
     class Fake:
-        def __init__(self): self.guests={9000:source};self.events=[];self.started=False;self.xml=None
+        def __init__(self):
+            self.guests={9000:source};self.events=[];self.started=False;self.xml=None
+            self.session = SimpleNamespace(close=lambda:self.events.append(('close','session',{})))
         def resources(self):
             return inv['resources']+[dict(type='qemu',vmid=vmid,node='lab',name=cfg['name'],status='running' if self.started else 'stopped')
                                      for vmid,cfg in self.guests.items() if vmid!=9000]
@@ -167,9 +170,10 @@ def test_clone_to_verified_software_and_exact_archived_media(clone_lab,monkeypat
     assert not app.run_next_job()
     console='/api/jobs/'+job+'/console'
     opened=c.get(console,headers=h)
-    assert opened.status_code==302 and 'vmid=202' in opened.location
+    assert opened.status_code==302 and 'vmid=202' in opened.location and fake.events[-1][0]=='close'
     fake.guests[202]['smbios1']='uuid=another-guest'
     assert c.get(console,headers=h).status_code==400
+    assert fake.events[-1][0]=='close'
 
 
 def test_changed_template_fails_before_clone(clone_lab):

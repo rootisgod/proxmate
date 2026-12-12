@@ -13,6 +13,7 @@ import yaml
 
 import diagnostics
 import guest_tasks
+import lab_domain
 import lab_pack
 import management
 import operations
@@ -151,6 +152,11 @@ def editable_steps(originals):
         tasks.append(dict(name=item.get('name') or item['id'], parameters=parameters,
                                      defaults=public_inputs(item, item.get('defaults', {})),
                                      input_types=types, params=public_inputs(item, step['params'])))
+        # A display hint only. A filename or a title cannot identify a bundled starter.
+        for example in guest_tasks.EXAMPLES:
+            if all(item.get(key) == example[key] for key in ('platform', 'kind', 'body')):
+                tasks[-1]['example_id'] = example['id']
+                break
     return tasks
 
 
@@ -299,7 +305,9 @@ def inspected(record):
                 if isinstance(value, dict) and 'prompt' in value:
                     prompts[value['prompt']] = input_name.replace('_', ' ')
         steps = lab_pack.portable_steps(machine, manifest.get('scripts', {}), record['scripts'])
+        sources = lab_domain.dns_sources(manifest['machines'], machine)
         machines.append(dict(key=key, **machine, editable_tasks=editable_steps(steps),
+                             **({'dns_sources': sources} if sources else {}),
                              secret_inputs=[dict(key=k, label=v) for k,v in prompts.items()]))
     return dict(id=record['id'], name=manifest['name'], manifest=manifest, scripts=record['scripts'], machines=machines)
 

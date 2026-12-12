@@ -1,55 +1,117 @@
 /* Operations on existing, explicitly selected Proxmox guests. */
-let scriptTargetServer = '', scriptTargetQuery = '';
-const scriptTargetKeys = new Set();
+let scriptSelection;
 
-function runScriptsPage() {
-  if (serverInfo?.id !== scriptTargetServer) {
-    scriptTargetServer = serverInfo?.id; scriptTargetKeys.clear(); scriptTargetQuery = '';
-  }
-  const guests = mgGuests(), running = new Set(guests.filter(g => g.status === 'running').map(machineKey));
-  for (const key of scriptTargetKeys) if (!running.has(key)) scriptTargetKeys.delete(key);
-  const count = scriptTargetKeys.size;
-  const rows = guests.map(g => {
-    const key = machineKey(g), name = g.name || 'VM ' + g.vmid, text = (name + ' ' + key).toLowerCase();
-    return '<label class="script-target-row" data-target-text="' + esc(text) + '"' +
-      (text.includes(scriptTargetQuery.toLowerCase()) ? '' : ' hidden') + '><input type="checkbox" data-run-target="' +
-      esc(key) + '"' + (scriptTargetKeys.has(key) ? ' checked' : '') + (running.has(key) ? '' : ' disabled') +
-      '><span><strong>' + esc(name) + '</strong><small>' + esc(key) + '</small></span><span class="pill ' +
-      esc(g.status) + '">' + esc(g.status) + '</span></label>';
+// Both entry points select explicit VMs. A refresh may invalidate a selection, never retarget it.
+function mountRunTargets(host,selection,submit){
+  const server=serverInfo.id;
+  const guests=mgGuests().sort((a,b)=>Number(b.status==='running')-Number(a.status==='running')||
+    inventoryNames.compare(machineName(a),machineName(b)));
+  const selected=selection.selected;
+  const stillSelected=g=>g.status==='running'&&selected.get(machineKey(g))===machineName(g);
+  const targets=()=>mgGuests().filter(stillSelected);
+  const active=new Set(targets().map(machineKey));
+  for(const key of selected.keys())if(!active.has(key))selected.delete(key);
+
+  const rows=guests.map(g=>{
+    const key=machineKey(g),name=machineName(g),tags=guestTags(g);
+    const text=[name,key,...tags].join(' ').toLowerCase();
+    return '<label class="script-target-row" data-target-text="'+esc(text)+'">'+
+      '<input type="checkbox" data-run-target="'+esc(key)+'" name="target" value="'+esc(key)+'"'+
+      (selected.has(key)?' checked':'')+(g.status==='running'?'':' disabled')+'>'+
+      '<span class="bi bi-pc-display-horizontal" aria-hidden="true"></span>'+
+      '<span><strong>'+esc(name)+'</strong><small>'+esc([key,...tags].join(' · '))+'</small></span>'+
+      '<span class="pill '+esc(g.status)+'">'+esc(g.status)+'</span></label>';
   }).join('');
-  return title('Run scripts','Choose the running guests, then select library scripts or enter a one-off script.') +
-    (!state ? '<p>Connect a Proxmox server to choose guest machines.</p><button data-view="server">Server connection</button>' :
-      '<section class="script-targets" aria-label="Target machines"><div class="script-target-toolbar"><label>Search machines' +
-      '<input type="search" data-run-target-search placeholder="Name, node or VM ID" value="' + esc(scriptTargetQuery) +
-      '"></label></div>' + rows + '<p class="script-count" data-no-target-matches' +
-      (guests.some(g => ((g.name || 'VM ' + g.vmid) + ' ' + machineKey(g)).toLowerCase().includes(scriptTargetQuery.toLowerCase())) ? ' hidden' : '') +
-      '>' + (guests.length ? 'No machines match this search.' : 'No virtual machines are available.') + '</p>' +
-      '<div class="script-target-footer"><span data-selection-count role="status">' + count +
-      ' selected</span><button type="button" class="primary" data-choose-run-scripts' + (count ? '' : ' disabled') +
-      '>Choose scripts</button></div></section>');
-}
-document.addEventListener('input', event => {
-  if (!event.target.matches('[data-run-target-search]')) return;
-  scriptTargetQuery = event.target.value;
-  let shown = 0;
-  for (const row of document.querySelectorAll('[data-target-text]')) {
-    row.hidden = !row.dataset.targetText.includes(scriptTargetQuery.toLowerCase());
-    if (!row.hidden) shown++;
+  host.innerHTML='<div class="script-target-toolbar"><label>Search machines'+
+    '<input type="search" data-run-target-search placeholder="Name, tag, node or VM ID" autocomplete="off"></label>'+
+    '<label>Show<select data-run-target-filter><option value="">All VMs</option>'+
+    '<option value="running">Running</option><option value="selected">Selected</option></select></label></div>'+
+    '<div class="script-target-list">'+rows+'</div>'+
+    '<p class="script-count" data-no-target-matches hidden>No machines match. <button type="button" data-reset-targets>Reset filters</button></p>'+
+    '<div class="script-target-footer"><span data-selection-count role="status"></span>'+
+    '<button type="button" data-clear-targets>Clear selection</button>'+
+    (submit?'':'<button type="button" class="primary" data-choose-run-scripts>Choose scripts</button>')+'</div>';
+
+  const list=host.querySelector('.script-target-list');
+  if(!submit)list.before(host.querySelector('.script-target-footer'));
+  const search=host.querySelector('[data-run-target-search]'),filter=host.querySelector('[data-run-target-filter]');
+  const count=host.querySelector('[data-selection-count]'),clear=host.querySelector('[data-clear-targets]');
+  const next=submit||host.querySelector('[data-choose-run-scripts]');
+  search.value=selection.query||'';
+  filter.value=selection.filter||'';
+  const boxes=[...list.querySelectorAll('input')];
+  function update(){
+    selection.query=search.value;
+    selection.filter=filter.value;
+    const words=search.value.trim().toLowerCase().split(/\s+/);
+    let hidden=0,visible=0;
+    for(const box of boxes){
+      const row=box.parentElement;
+      row.hidden=(filter.value==='running'&&box.disabled)||(filter.value==='selected'&&!box.checked)||
+        !words.every(word=>row.dataset.targetText.includes(word));
+      if(!row.hidden)visible++;
+      else if(box.checked)hidden++;
+    }
+    host.querySelector('[data-no-target-matches]').hidden=visible!==0;
+    count.textContent=selected.size+' selected'+(hidden?' · '+hidden+' hidden by filters':'');
+    clear.hidden=!selected.size;
+    next.disabled=!selected.size||selected.size>100;
+    if(selected.size>100)count.textContent+=' · Choose up to 100';
   }
-  document.querySelector('[data-no-target-matches]').hidden = shown > 0;
-});
-document.addEventListener('change', event => {
-  const box = event.target.closest('[data-run-target]');
-  if (!box) return;
-  if (box.checked) scriptTargetKeys.add(box.dataset.runTarget); else scriptTargetKeys.delete(box.dataset.runTarget);
-  document.querySelector('[data-selection-count]').textContent = scriptTargetKeys.size + ' selected';
-  document.querySelector('[data-choose-run-scripts]').disabled = !scriptTargetKeys.size;
-});
-document.addEventListener('click', async event => {
-  if (!event.target.closest('[data-choose-run-scripts]')) return;
-  const guests = mgGuests().filter(g => scriptTargetKeys.has(machineKey(g)));
-  try { await openScriptRun(guests); } catch (err) { notice(err.message); }
-});
+  search.oninput=filter.onchange=()=>{list.scrollTop=0;update()};
+  search.onkeydown=event=>{
+    if(event.key!=='Enter'||event.isComposing)return;
+    event.preventDefault();
+    const matches=boxes.filter(box=>!box.disabled&&!box.parentElement.hidden);
+    if(matches.length===1){
+      if(!matches[0].checked)matches[0].click();
+      matches[0].focus();
+    }
+  };
+  host.querySelector('[data-reset-targets]').onclick=()=>{
+    search.value=filter.value='';update();search.focus();
+  };
+  clear.onclick=()=>{
+    selected.clear();for(const box of boxes)box.checked=false;
+    if(filter.value==='selected')filter.value='';
+    update();search.focus();
+  };
+  boxes.forEach((box,i)=>box.onchange=()=>{
+    if(box.checked&&!box.disabled)selected.set(box.value,machineName(guests[i]));
+    else selected.delete(box.value);
+    update();
+  });
+  update();
+  return ()=>{
+    const result=targets();
+    if(server!==serverInfo.id||result.length!==selected.size)throw Error('The selected machines changed. Refresh and choose them again.');
+    if(!result.length)throw Error('Choose at least one running VM.');
+    return result;
+  };
+}
+
+function renderRunScripts(){
+  const heading=title('Run scripts','Choose running VMs, then pick library scripts or paste a one-off script.');
+  if(!state||!mgGuests().length){
+    $('#content').innerHTML=heading+(state?'<p>No virtual machines are available.</p><button data-view="create">Create machine</button>':
+      '<p>Connect a Proxmox server to choose machines.</p><button data-view="server">Server connection</button>');
+    return;
+  }
+  if(scriptSelection?.server!==serverInfo.id)scriptSelection={server:serverInfo.id,selected:new Map()};
+  $('#content').innerHTML=heading+'<section class="script-targets" aria-label="Target machines"></section>';
+  const read=mountRunTargets($('#content .script-targets'),scriptSelection);
+  $('#content [data-choose-run-scripts]').onclick=async()=>{
+    try{await openScriptRun(read())}catch(err){notice(err.message)}
+  };
+}
+
+function chooseScriptTargets(taskId){
+  if(!mgGuests().length)return notice('No virtual machines are available. Open Create machine to build one.');
+  mgDialog('Choose machines for the script','<section class="script-targets" aria-label="Target machines"></section>',
+    ()=>openScriptRun(read(),taskId),'Continue');
+  const read=mountRunTargets($('#manage-fields .script-targets'),{selected:new Map()},$('#manage-submit'));
+  $('#manage-fields [data-run-target-search]').focus();
+}
 
 function powerButton(guest) {
   if(!['running','stopped'].includes(guest.status))return '';
@@ -98,15 +160,14 @@ function reviewGuestOperation(plan, back, oneOffSource='') {
   const fields = (steps ? '<h3>Script order</h3><ol class="reviewed-scripts">' + steps + '</ol>' : '') +
     '<h3>Target machines</h3><ul class="run-targets">'+plan.targets.map(t=>'<li><strong>'+esc(t.name||'VM '+t.vmid)+'</strong> · '+esc(machineKey(t))+
       (t.guest_host?'<small>'+esc(t.credential_name)+' · '+esc(t.guest_host)+' · '+esc(t.platform==='windows'?'WinRM':'SSH')+'</small>':'')+'</li>').join('')+'</ul>'+
-    (plan.dangerous?wc('risk_confirmed','I have reviewed and trust the selected scripts on these machines.'):'')+
-    '<button type="button" data-edit-run>Back</button>';
+    (plan.dangerous?wc('risk_confirmed','I have reviewed and trust the selected scripts on these machines.'):'');
   mgDialog('Review '+(steps?'script run':label.toLowerCase()),fields,async values=>{
     if(plan.dangerous&&!values.risk_confirmed)throw Error('Confirm that you trust these scripts before running them.');
     await api('manage/run',{plan_id:plan.id,confirmed:true,risk_confirmed:!!values.risk_confirmed});
+    if(plan.operation==='tasks')scriptSelection=null;
     $('#manage-dialog').close();view='jobs';await refresh();
-    notice(label+' queued for '+plan.targets.length+' machine'+(plan.targets.length===1?'':'s')+'. Follow the job in Progress.');
-  },label);
-  $('#manage-fields [data-edit-run]').onclick=back;
+    notice(label+' queued for '+plan.targets.length+' machine'+(plan.targets.length===1?'':'s')+'. Follow the job in Activity.');
+  },label,back);
 }
 
 async function openPowerRun(operation,guests) {
@@ -131,16 +192,11 @@ async function openPowerRun(operation,guests) {
   }
 }
 
-function oneOffInputNames(body) {
-  const pattern=/\bproxmate_inputs(?:\.([a-z][a-z0-9_]{0,39})\b|\[['"]([a-z][a-z0-9_]{0,39})['"]\])/g;
-  return [...new Set(Array.from(body.matchAll(pattern), match=>match[1]||match[2]))];
-}
-
 async function openScriptRun(guests=[],taskId='',draft=null) {
   if(!state){view='server';render();return}
-  if(!guests.length)return chooseRunTargets('Choose machines for the script',selected=>openScriptRun(selected,taskId));
+  if(!guests.length)return chooseScriptTargets(taskId);
   if(guests.length>100)throw Error('Choose up to 100 machines per run.');
-  if(taskId==='windows-domain-controller'&&guests.length!==1)throw Error('Choose one Windows Server for the first domain controller.');
+  if(isDomainChange(taskId)&&guests.length!==1)throw Error('Choose one Windows Server for a domain change.');
   const stopped=guests.find(g=>g.status!=='running');
   if(stopped)throw Error('Start '+(stopped.name||machineKey(stopped))+' before running a guest script.');
   const loading=()=>{};
@@ -225,7 +281,7 @@ function scriptRunForm(context,draft) {
   function scriptFields(){
     const holder=$('#run-script'), library=draft.mode==='library';
     if(library){
-      const available=scripts.filter(t=>t.platform===draft.os&&(t.id!=='windows-domain-controller'||guests.length===1));
+      const available=scripts.filter(t=>t.platform===draft.os&&(!isDomainChange(t.id)||guests.length===1));
       const refs=draft.tasks || (draft.script ? [{id:draft.script,params:draft.params}] : []);
       const steps=refs.map(s=>({ref:{id:s.id},item:available.find(t=>t.id===s.id),params:s.params})).filter(s=>s.item);
       sequence=mountScriptSequence(holder,{catalog:available,steps,runInputs:true,getOccupied:async()=>{
@@ -241,7 +297,7 @@ function scriptRunForm(context,draft) {
       let lastKeys=null;
       const inputs=()=>{
         draft.body=body.value;draft.kind=kind.value;
-        const keys=kind.value==='ansible'?oneOffInputNames(body.value):[];
+        const keys=kind.value==='ansible'?scriptInputNames(body.value):[];
         if(JSON.stringify(keys)!==lastKeys){
           for(const input of holder.querySelectorAll('[data-run-param]'))draft.params[input.dataset.runParam]=input.value;
           renderParams(Object.fromEntries(keys.map(key=>[key,key])),draft.params);lastKeys=JSON.stringify(keys);

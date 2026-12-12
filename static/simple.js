@@ -1,114 +1,7 @@
 /* Everyday flows. Secrets and drafts stay in memory and are cleared on close. */
 let simpleDraft=null,simpleStep=0,simpleOptions=null,simplePlan=null,simpleBusy=false;
-let editionLookup=0;
-
-const machineFilters = {query:'', status:'all', selected:new Set()};
-const machineKey = guest => guest.node + ':' + guest.vmid;
-
-function resetMachineFilters(){
-  machineFilters.query='';
-  machineFilters.status='all';
-  machineFilters.selected.clear();
-}
-
-function machineRows(){
-  if(machineFilters.status==='templates'){
-    const query=machineFilters.query.trim().toLowerCase();
-    const templates=state.resources.filter(r=>r.type==='qemu'&&r.template&&
-      [r.name,r.node,r.vmid].some(value=>String(value).toLowerCase().includes(query))).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
-    return templates.map(t=>`<tr><td class="pick"><span class="bi bi-layers" aria-hidden="true"></span></td><td class="machine-name"><strong>${esc(t.name||'Template')}</strong><small>${esc(t.node)} · VM ${esc(t.vmid)}</small></td><td class="machine-state"><span class="pill">Template</span></td><td class="capacity">${esc(t.maxcpu??'—')} vCPU<small>${t.maxmem?(t.maxmem/1073741824).toLocaleString()+' GiB RAM':'Memory unavailable'}</small></td><td class="machine-actions"><button data-clone-template="${esc(t.vmid)}">Clone template</button></td></tr>`).join('')||'<tr><td colspan="5" class="inventory-empty">No matching templates. <button data-view="create">Create machine or template</button></td></tr>';
-  }
-  const guests=mgGuests().slice().sort((a,b)=>(a.name||'').localeCompare(b.name||''));
-  const query=machineFilters.query.trim().toLowerCase();
-  const shown=guests.filter(g=>(machineFilters.status==='all'||g.status===machineFilters.status)&&
-    [g.name,g.node,g.vmid].some(v=>String(v).toLowerCase().includes(query)));
-  if(!shown.length)return `<tr><td colspan="5" class="inventory-empty">${guests.length?'No machines match these filters.':'No virtual machines discovered. <button data-view="create">Create a machine</button>'}</td></tr>`;
-  return shown.map(g=>{
-    const key=machineKey(g),name=g.name||'VM '+g.vmid;
-    return `<tr><td class="pick"><input type="checkbox" aria-label="Select ${esc(name)} on ${esc(g.node)}" data-machine-key="${esc(key)}" ${machineFilters.selected.has(key)?'checked':''}></td>
-      <td class="machine-name"><button class="machine-link" data-machine="${esc(key)}"><span class="bi bi-pc-display-horizontal" aria-hidden="true"></span> ${esc(name)}</button><small>${esc(g.node)} · VM ${esc(g.vmid)}</small>${g.last_winrm_check?'<small>WinRM login checked '+esc(new Date(g.last_winrm_check*1000).toLocaleDateString())+'</small>':''}</td>
-      <td class="machine-state"><span class="pill ${esc(g.status)}">${esc(g.status||'unknown')}</span></td>
-      <td class="capacity">${esc(g.maxcpu??'—')} vCPU<small>${g.maxmem?(g.maxmem/1073741824).toLocaleString(undefined,{maximumFractionDigits:1})+' GiB RAM':'Memory unavailable'}</small></td>
-      <td class="machine-actions"><div class="row-actions"><button data-simple="apply" data-id="${esc(g.vmid)}" aria-label="Run script on ${esc(name)}">Run script</button><button type="button" data-refresh-connection="${esc(key)}" aria-label="Refresh connection for ${esc(name)}">Refresh connection</button><details class="machine-menu"><summary>Manage</summary><div>${powerButton(g)}${mgButton('More VM controls','manage-vm',g.vmid)}<button data-machine="${esc(key)}">Guest connection</button>${mgButton('Snapshots','snapshots',g.vmid)}</div></details></div></td></tr>`;
-  }).join('');
-}
-
-function selectionLabel(){
-  const count=machineFilters.selected.size;
-  return 'Run script'+(count?' ('+count+')':'');
-}
-
-function onlineNodes(){
-  const nodes=state.resources.filter(r=>r.type==='node');
-  return (nodes.length?nodes:state.nodes).filter(n=>n.status==='online').length;
-}
-
-function updateMachineInventory(){
-  const rows=$('#machine-rows');
-  if(!rows)return;
-  const guests=mgGuests(),available=new Set(guests.map(machineKey));
-  for(const key of machineFilters.selected)if(!available.has(key))machineFilters.selected.delete(key);
-  for(const button of document.querySelectorAll('[data-machine-status]')){
-    const status=button.dataset.machineStatus;
-    button.querySelector('span').textContent=status==='templates'?state.resources.filter(r=>r.type==='qemu'&&r.template).length:status==='all'?guests.length:guests.filter(g=>g.status===status).length;
-  }
-  $('#run-selected').textContent=selectionLabel();
-  $('#run-selected').disabled=!guests.length;
-  $('.operation-controls').hidden=machineFilters.status==='templates';
-  const nodes=onlineNodes();
-  $('#content .title p').textContent=guests.length+' virtual machine'+(guests.length===1?'':'s')+' across '+nodes+' online Proxmox node'+(nodes===1?'':'s')+'.';
-  const html=machineRows();
-  if(rows._lastRows!==html){
-    const focused=document.activeElement;
-    const key=focused.closest('tr')?.querySelector('[data-machine-key]')?.dataset.machineKey;
-    const openKeys=new Set([...rows.querySelectorAll('details[open]')].map(menu=>menu.closest('tr').querySelector('input').dataset.machineKey));
-    rows.innerHTML=html;
-    rows._lastRows=html;
-    for(const checkbox of rows.querySelectorAll('[data-machine-key]')){
-      const row=checkbox.closest('tr');
-      if(openKeys.has(checkbox.dataset.machineKey))row.querySelector('details').open=true;
-      if(key===checkbox.dataset.machineKey){
-        const replacement=[...row.querySelectorAll('input,button,summary')].find(el=>el.tagName===focused.tagName&&el.textContent===focused.textContent);
-        replacement?.focus({preventScroll:true});
-      }
-    }
-  }
-}
-
-function renderRecentJobs(){
-  const panel=$('#recent-jobs');
-  if(!panel)return;
-  panel.hidden=!jobs.length;
-  const recent=jobs.slice(0,3).map(j=>`<li><button data-log="${esc(j.id)}"><span>${esc(j.operation||j.action)}</span><span class="pill ${esc(j.status)}">${esc(j.status)}</span></button></li>`).join('');
-  panel.querySelector('ul').innerHTML=recent;
-}
-
-function renderMachines(){
-  const filters=[['all','All machines'],['running','Running'],['stopped','Stopped'],['templates','Templates']];
-  $('#content').innerHTML=title('Inventory','','<button class="primary" data-view="create"><span class="bi bi-plus-lg" aria-hidden="true"></span> Create machine</button>')+
-    `<section class="inventory panel" aria-label="Machine inventory"><div class="inventory-tools"><label>Find a machine<input id="machine-search" type="search" placeholder="Name, node or VM ID" value="${esc(machineFilters.query)}"></label>
-    <div class="operation-controls"><button type="button" class="primary" id="run-selected" data-simple="apply">Run script</button>
-    <details class="machine-menu"><summary>Power</summary><div><button data-bulk-power="start">Power on</button><button data-bulk-power="shutdown">Graceful shutdown</button></div></details></div></div>
-    <div class="inventory-filters" role="group" aria-label="Filter by status">${filters.map(([id,label])=>`<button data-machine-status="${id}" aria-pressed="${machineFilters.status===id}">${label} <span></span></button>`).join('')}</div>
-    <table><thead><tr><th aria-label="Select"></th><th>Machine</th><th>Status</th><th>Resources</th><th>Actions</th></tr></thead><tbody id="machine-rows"></tbody></table></section>
-    <section id="recent-jobs" class="recent-jobs" aria-label="Recent jobs"><div><h2>Recent jobs</h2><button data-view="jobs">View activity</button></div><ul></ul></section>`;
-  updateMachineInventory();
-  renderRecentJobs();
-  $('#machine-search').oninput=e=>{machineFilters.query=e.target.value;updateMachineInventory()};
-  $('.inventory-filters').onclick=e=>{
-    const button=e.target.closest('[data-machine-status]');
-    if(!button)return;
-    machineFilters.status=button.dataset.machineStatus;
-    for(const other of $('.inventory-filters').children)other.setAttribute('aria-pressed',String(other===button));
-    updateMachineInventory();
-  };
-  $('#machine-rows').onchange=e=>{
-    const key=e.target.dataset.machineKey;
-    if(!key)return;
-    if(e.target.checked)machineFilters.selected.add(key);else machineFilters.selected.delete(key);
-    $('#run-selected').textContent=selectionLabel();
-  };
-}
+let editionLookup=0, buildLookup=0;
+let simpleReviewFrom=1, softwareVisited=false;
 
 let buildPurpose='vm';
 const buildPlatforms=[
@@ -118,20 +11,49 @@ const buildPlatforms=[
   ['rocky','Rocky Linux','layers','Kickstart installation and packages']
 ];
 
+function filterBuildShelf(area,label){
+  const rows=[...area.querySelectorAll('.saved-build')];
+  if(rows.length<6)return;
+  const heading=area.querySelector('h2');
+  heading.insertAdjacentHTML('afterend','<input type="search" aria-label="'+label+'" placeholder="'+label+'">');
+  area.insertAdjacentHTML('beforeend','<p role="status" hidden>No matches. Try a different name.</p>');
+  const filter=area.querySelector('input'),empty=area.querySelector('[role=status]');
+  filter.oninput=()=>{
+    const words=filter.value.trim().toLowerCase().split(/\s+/);
+    for(const row of rows){
+      const text=row.querySelector('span').textContent.toLowerCase();
+      row.hidden=!words.every(word=>text.includes(word));
+    }
+    empty.hidden=rows.some(row=>!row.hidden);
+  };
+}
+
+function templateShelf(templates){
+  if(!templates.length)return '';
+  return '<section class="template-shelf build-shelf panel"><h2>Available templates</h2>'+
+    templates.sort((a,b)=>inventoryNames.compare(machineName(a),machineName(b))).map(t=>{
+      const details=[t.node,'VM '+t.vmid,t.maxcpu&&t.maxcpu+' vCPU',t.maxmem&&inventorySize(t.maxmem)+' RAM',...guestTags(t)];
+      return '<div class="saved-build"><span>'+esc(machineName(t))+'<small>'+esc(details.filter(Boolean).join(' · '))+'</small></span>'+
+        '<button type="button" data-clone-template="'+esc(t.vmid)+'" aria-label="Clone '+esc(machineName(t))+'"><span class="bi bi-copy" aria-hidden="true"></span> Clone</button></div>';
+    }).join('')+'</section>';
+}
+
 function renderCreateWorkspace(){
   const templates=state.resources.filter(r=>r.type==='qemu'&&r.template);
   const purposes=[['vm','Virtual machine','pc-display'],['template','Reusable template','layers']];
   $('#content').innerHTML=title('Create machine','Build a working VM or prepare a template for cloning.',
     '<button data-view="media"><span aria-hidden="true" class="bi bi-disc"></span> ISO library</button>')+
-    '<section class="create-platforms panel"><div class="create-heading"><h2>Operating system</h2><div class="purpose-switch" role="group" aria-label="Build type">'+
+    '<section class="create-platforms"><div class="create-heading"><h2>Operating system</h2><div class="purpose-switch" role="group" aria-label="Build type">'+
     purposes.map(([id,label,glyph])=>`<button type="button" data-build-purpose="${id}" aria-pressed="${id===buildPurpose}"><span class="bi bi-${glyph}" aria-hidden="true"></span> ${label}</button>`).join('')+
     '</div></div><div class="platform-grid">'+buildPlatforms.map(([id,name,glyph,detail])=>
-      `<button class="platform-card" data-simple="${id}" data-purpose="${buildPurpose}"><span class="platform-mark platform-${id} bi bi-${glyph}" aria-hidden="true"></span><strong>${name}</strong><small>${detail}</small><span class="platform-arrow bi bi-arrow-right" aria-hidden="true"></span></button>`).join('')+
-    '</div></section><section id="saved-builds" class="build-shelf panel" aria-label="Saved builds"></section>'+
-    '<section class="template-shelf"><h2>Available templates</h2>'+(templates.length?table(['Name','Status','Node','Resources','Actions'],guestRows(templates,true)):
-      '<div class="build-empty"><span class="bi bi-layers" aria-hidden="true"></span><div><strong>No templates discovered</strong><p>Choose Reusable template above to prepare a base machine.</p></div></div>')+'</section>';
+      `<button class="platform-card platform-${id}" data-simple="${id}" data-purpose="${buildPurpose}"><span class="platform-mark bi bi-${glyph}" aria-hidden="true"></span><strong>${name}</strong><small>${detail}</small><span class="platform-arrow bi bi-arrow-right" aria-hidden="true"></span></button>`).join('')+
+    '</div></section>'+domainLabStarter()+'<section id="saved-builds" class="build-shelf panel" aria-label="Saved builds" hidden></section>'+
+    templateShelf(templates);
+  if(templates.length)filterBuildShelf($('.template-shelf'),'Search templates');
+  $('[data-domain-lab]').hidden=buildPurpose!=='vm';
   for(const button of document.querySelectorAll('[data-build-purpose]'))button.onclick=()=>{
     buildPurpose=button.dataset.buildPurpose;
+    $('[data-domain-lab]').hidden=buildPurpose!=='vm';
     for(const choice of document.querySelectorAll('[data-build-purpose]'))choice.setAttribute('aria-pressed',String(choice===button));
     for(const card of document.querySelectorAll('.platform-card'))card.dataset.purpose=buildPurpose;
   };
@@ -144,7 +66,7 @@ function simpleRender(){
   if(view==='labs'){renderLabsWorkspace();return true}
   if(view==='media'){renderMediaWorkspace();return true}
   if(!['scripts','run-scripts'].includes(view))return false;
-  if(view==='run-scripts'){$('#content').innerHTML=runScriptsPage();return true}
+  if(view==='run-scripts'){renderRunScripts();return true}
   if(!mg){
     $('#content').innerHTML=title('Script library','Loading scripts…');
     if(!mgLoading){
@@ -172,10 +94,10 @@ async function openSimple(os='windows',purpose='vm',filename='',sourceTemplate=n
       $('#server-form [name=ssh_fingerprint]').focus();
       return notice('Add the verified SSH fingerprint and save the connection to enable machine builds.');
     }
-    const serverId=serverInfo.id;
-    const [options]=await Promise.all([api('simple/options'),loadManagement()]);
-    if(serverInfo.id!==serverId||!serverInfo.connected)return;
-    simpleOptions=options;
+    const serverId=serverInfo.id, origin=view, lookup=++buildLookup;
+    const [options,tasks]=await Promise.all([api('simple/options'),api('manage/tasks')]);
+    if(lookup!==buildLookup||view!==origin||serverInfo.id!==serverId||!serverInfo.connected)return;
+    simpleOptions={...options,tasks};
     if(sourceTemplate&&!simpleOptions.destinations.some(n=>n.node===sourceTemplate.node)){
       return notice('The selected template’s node needs online disk and ISO storage and an available network bridge.');
     }
@@ -203,15 +125,15 @@ async function openSimple(os='windows',purpose='vm',filename='',sourceTemplate=n
     }
     if(filename)simpleDraft.source='library:'+filename;
     if(os==='windows'&&(mediaChoice||filename))simpleDraft.all_media=!simpleSources().find(s=>s.id===simpleDraft.source)?.windows_label;
-    setButtonBusy($('#simple-next'),false);
+    softwareVisited=false;
+    setBuildBusy(false);
     drawSimple();$('#simple-dialog').showModal();focusSimpleStep();if(os==='windows')await loadEditions();
   }catch(e){notice(e.message)}
 }
 
 function simpleSources(){
   const dest=simpleOptions.destinations.find(n=>n.node===simpleDraft.node);
-  const priority=iso=>iso.windows_label==='Windows Server 2025'?2:iso.windows_label?.startsWith('Windows Server')?1:0;
-  return [...dest.isos,...simpleOptions.local_isos].sort((a,b)=>priority(b)-priority(a)||a.label.localeCompare(b.label));
+  return windowsMedia(dest,simpleOptions.local_isos);
 }
 
 const linuxNames={ubuntu:'Ubuntu',debian:'Debian',rocky:'Rocky Linux'};
@@ -287,7 +209,7 @@ async function loadEditions(){
   $('#simple-error').textContent='';
   draft.editions=[];delete draft.edition;delete draft.edition_identity;
   showEditionPlaceholder(draft);
-  setButtonBusy($('#simple-next'),true);
+  setBuildBusy(true);
   if(!source){
     $('#simple-next').removeAttribute('aria-busy');
     reviewProgress('');
@@ -303,12 +225,12 @@ async function loadEditions(){
     if(!result.editions.length)throw Error('No Windows editions found on this ISO.');
     if(cacheKey){if(editionCache.size>=64)editionCache.delete(editionCache.keys().next().value);editionCache.set(cacheKey,result)}
     draft.edition_identity=result.identity;draft.editions=result.editions;
-    draft.edition=String((result.editions.find(e=>e.desktop&&/standard/i.test(e.name))||result.editions[0]).index);
+    draft.edition=String(preferredWindowsEdition(result.editions).index);
     const select=$('#simple-form [name=edition]');
     select.replaceChildren(...draft.editions.map(e=>new Option(e.label,e.index)));
     select.value=draft.edition;select.disabled=false;
     reviewProgress('');
-    setButtonBusy($('#simple-next'),false);
+    setBuildBusy(false);
   }catch(e){
     if(!current())return;
     $('#simple-next').removeAttribute('aria-busy');
@@ -328,7 +250,7 @@ function bulkChoices(label, options) {
 }
 
 function softwareFields(d){
-  const windows=d.os==='windows', platform=windows?'windows':'linux';
+  const windows=d.os==='windows';
   const linux=simpleOptions[d.os];
   const fresh=windows?freshWindowsSettings(d):linux?{
     settings:d.os==='ubuntu'?'<h3>Ubuntu settings</h3>'+ws('ubuntu_firewall','Firewall',Object.entries(linux.firewall),d.ubuntu_firewall||'default')+
@@ -355,15 +277,19 @@ function softwareFields(d){
     '<section class="software-pane" id="software-'+id+'" aria-label="'+label+'" '+(id===active?'':'hidden')+'>'+body+'</section>').join('')+'</div>';
 }
 
+const domainBuildWarning='Domain changes need a single working VM. Remove the domain step or go back to change the machine.';
+function supportsDomainBuild(d){
+  return d.purpose==='vm'&&Number(d.count||1)===1;
+}
+
 function bindSoftware(root,d){
   const picker=root.querySelector('.software-picker');
   if(!picker) return;
   const buttons=[...picker.querySelectorAll('[data-section]')];
   const platform=d.os==='windows'?'windows':'linux';
-  const catalog=(mg?.tasks||[]).filter(t=>t.kind&&t.platform===platform&&
-    (t.id!=='windows-domain-controller'||(d.purpose!=='template'&&Number(d.count||1)===1)));
+  const catalog=simpleOptions.tasks;
+  const compatible=t=>t.kind && (!isDomainChange(t.id)||supportsDomainBuild(d));
   const occupied=[...(d.source_kind==='template'?[]:simpleOptions.iso_setup_letters||[]),...(d.data_disks||[]).map(disk=>disk.letter)];
-  d.scriptSteps=(d.scriptSteps||[]).filter(step=>catalog.some(item=>item.id===step.ref.id));
 
   const paneFor=button=>picker.querySelector('#software-'+button.dataset.section);
   function counts(){
@@ -405,9 +331,17 @@ function bindSoftware(root,d){
   },true);
   const host=root.querySelector('[data-build-sequence]');
   host.sequence=mountScriptSequence(host,{
-    catalog,catalogView:'list',steps:d.scriptSteps,occupied,
-    onChange:steps=>{d.scriptSteps=steps;counts()}
+    catalog,authorPlatform:platform,compatible,catalogView:'list',steps:d.scriptSteps,occupied,
+    onChange:steps=>{
+      d.scriptSteps=steps;
+      if($('#simple-error').textContent===domainBuildWarning&&steps.every(step=>compatible(step.item)))$('#simple-error').textContent='';
+      counts();
+    }
   });
+  if(d.scriptSteps.some(step=>!compatible(step.item))){
+    picker.querySelector('[data-section=scripts]').click();
+    $('#simple-error').textContent=domainBuildWarning;
+  }
   counts();
 }
 
@@ -429,7 +363,10 @@ function selectedSoftware(d){
 function buildReview(p,windows,withConfirmation=true){
   const first=p.machines[0];
   const machine=m=>esc(m.name)+' · VM '+esc(m.vmid);
-  const tasks=p.tasks.map(t=>'<li>'+esc(t.name)+' '+esc(Object.values(t.params).join(', '))+'</li>').join('');
+  const tasks=p.tasks.map(t=>{
+    const values=Object.values(t.params||{}).join(', ');
+    return '<li>'+esc(t.name)+(values?' <span class="review-values">· '+esc(values)+'</span>':'')+'</li>';
+  }).join('');
   const risks=p.tasks.filter(t=>t.dangerous).map(t=>t.name);
   const specs=[
     ['Source', esc(p.edition)+(p.clone_mode?' · '+esc(p.clone_mode)+' clone':'')],
@@ -441,14 +378,20 @@ function buildReview(p,windows,withConfirmation=true){
     specs.push(['Data disk','Format '+esc(disk.size)+' GiB as NTFS · '+esc(disk.label)+' · '+(disk.letter?esc(disk.letter)+':':'Automatic drive letter')]);
   }
   if(p.build_login)specs.push(['Guest login',esc(p.build_login.username)+' · '+(p.build_login.shared?esc(p.build_login.name)+' (shared)':'Separate login for this build')]);
+  const specifications='<dl class="build-specs">'+specs.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
+  const labSummary=[specs[0][1],specs[1][1],esc(first.storage),esc(first.bridge)];
+  if(!withConfirmation && p.build_login?.shared)labSummary.push('Shared login · '+esc(p.build_login.name));
   return '<div class="build-review">'+
-    (p.machines.length===1?'<h3>'+machine(first)+'</h3>':
+    (!withConfirmation?'<p class="lab-machine-specs">'+labSummary.join(' · ')+'</p>':p.machines.length===1?'<h3>'+machine(first)+'</h3>':
       '<details><summary>'+p.machines.length+' machines · '+esc(first.name)+' … '+esc(p.machines.at(-1).name)+'</summary><ul>'+
       p.machines.map(m=>'<li>'+machine(m)+'</li>').join('')+'</ul></details>')+
-    '<dl class="build-specs">'+specs.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>'+
+    (withConfirmation?specifications:'')+
     (p.purpose==='template'?'<p>Generalize, shut down and convert to a reusable template.</p>':'')+
-    (tasks?'<details'+(p.tasks.length<=4?' open':'')+'><summary>Software and settings ('+p.tasks.length+')</summary><ol>'+tasks+'</ol></details>':'')+
-    '<details><summary>Installation details</summary><ul><li>Save the verified guest login and connection.</li>'+
+    (tasks?(withConfirmation||p.tasks.length>4?'<details'+(p.tasks.length<=4?' open':'')+'><summary>Software and settings ('+p.tasks.length+')</summary><ol>'+tasks+'</ol></details>':'<ol>'+tasks+'</ol>'):'')+
+    '<details><summary>Installation details</summary>'+(withConfirmation?'':specifications)+
+    (p.source?'<p>Installer · '+esc(p.source.value)+(p.iso_storage?' · ISO storage '+esc(p.iso_storage):'')+
+      (windows&&p.source.kind==='iso'?' · Guest tools '+esc(p.guest_tools):'')+'</p>':'')+
+    '<ul><li>Save the verified guest login and connection.</li>'+
     (p.ssh_key_fingerprints?.length?'<li>Workstation SSH keys'+(p.github_username?' · GitHub account '+esc(p.github_username):'')+
       '<ul>'+p.ssh_key_fingerprints.map(key=>'<li><code>'+esc(key)+'</code></li>').join('')+'</ul></li>':'')+
     p.notes.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></details>'+
@@ -490,7 +433,9 @@ function machineConfigFields(d,dest){
   ];
   if(!clone)hardware.push(wf('disk','System disk (GiB)',d.disk,'number','min="'+(windows?64:ubuntuIso?16:8)+'" max="4096" required'));
   const media=[ws('iso_storage','Setup media storage',dest.iso_storages.map(s=>[s,s]),d.iso_storage)];
-  if(windows&&!clone)media.push(ws('agent_iso','Guest tools ISO',dest.driver_isos.map(s=>[s,s.split('/').pop()]),d.agent_iso));
+  const missingTools=windows&&!clone&&!dest.driver_isos.length;
+  if(missingTools)media.push('<p role="alert">This node needs a VirtIO guest tools ISO. Choose a different node or <a href="/#media" target="_blank" rel="noopener">check the ISO library</a>, then reopen the wizard.</p>');
+  else if(windows&&!clone)media.push(ws('agent_iso','Guest tools ISO',dest.driver_isos.map(s=>[s,s.split('/').pop()]),d.agent_iso));
   const guest=windows?group('Windows guest',[
     wf('management_cidr','Allow WinRM from (CIDR)',d.management_cidr,'text','required'),
     ws('locale','Language and keyboard',[['en-GB','English (UK)'],['en-US','English (US)'],['de-DE','German'],['fr-FR','French'],['es-ES','Spanish']],d.locale),
@@ -498,15 +443,36 @@ function machineConfigFields(d,dest){
   ]):'';
   return '<details id="placement-details"><summary>Placement and hardware <small class="config-preview" id="placement-preview"></small></summary>'+
     '<div class="config-body">'+group('Destination',destination)+group('Hardware',hardware,'hardware-group')+'</div></details>'+
-    '<details id="installation-details" '+(windows&&!d.management_cidr?'open':'')+'><summary>Installation settings</summary>'+
+    '<details id="installation-details" '+(missingTools||windows&&!d.management_cidr?'open':'')+'><summary>Installation settings</summary>'+
     '<div class="config-body">'+group('Setup media',media,'media-group')+guest+'</div></details>';
+}
+
+function setBuildBusy(busy,quick=false){
+  const next=$('#simple-next'), shortcut=$('#simple-quick');
+  setButtonBusy(quick?shortcut:next,busy);
+  const other=quick?next:shortcut;
+  other.disabled=busy;
+  other.removeAttribute('aria-busy');
+  $('#simple-back').disabled=busy;
+  $('#simple-steps').inert=busy;
 }
 
 function drawSimple(){
   const d=simpleDraft;if(!d)return;
-  $('#simple-title').textContent=simpleStep===2?'Ready to create':(d.os==='windows'?'Windows Server':linuxNames[d.os])+(d.purpose==='template'?' template':' VM setup');
-  $('#simple-steps').innerHTML=['Machine','Software & scripts','Review'].map((s,i)=>`<li tabindex="-1" ${i===simpleStep?'aria-current="step"':''}>${i+1}. ${s}</li>`).join('');
-  $('#simple-back').hidden=simpleStep===0;$('#simple-next').textContent=simpleStep===2?'Create '+simplePlan.machines.length+(d.purpose==='template'?' template':' machine'+(simplePlan.machines.length===1?'':'s')):simpleStep===1?'Review build':'Continue';
+  $('#simple-title').textContent=simpleStep===2?'Review build':(d.os==='windows'?'Windows Server':linuxNames[d.os])+(d.purpose==='template'?' template':' VM setup');
+  const steps=['Machine','Software & scripts','Review'].map((label,index)=>{
+    if(index>=simpleStep)return label;
+    const button=document.createElement('button');
+    button.type='button';
+    button.dataset.editStep=index;
+    if(index===1&&!softwareVisited)button.className='skipped';
+    button.textContent=label;
+    return button;
+  });
+  renderWizardSteps($('#simple-steps'),simpleStep,steps);
+  $('#simple-back').hidden=simpleStep===0;
+  $('#simple-quick').hidden=simpleStep!==0||softwareVisited;
+  $('#simple-next').textContent=simpleStep===2?'Create '+simplePlan.machines.length+(d.purpose==='template'?' template':' machine'+(simplePlan.machines.length===1?'':'s')):simpleStep===1?'Review build':'Software & scripts';
   let html='';
   if(simpleStep===0){
     const dest=simpleOptions.destinations.find(n=>n.node===d.node);
@@ -539,16 +505,19 @@ function drawSimple(){
     for(const input of $('#simple-fields').querySelectorAll('[type=checkbox]'))input.required=true;
     const save=document.createElement('button');save.type='button';save.textContent='Save this build';
     save.onclick=()=>saveGuidedRecipe({plan_id:simplePlan.id},d.name);
-    $('#simple-fields .build-review').append(save,reviewedLabExport(simplePlan));
+    const actions=document.createElement('div');actions.className='review-actions';
+    actions.append(save,reviewedLabExport(simplePlan));
+    $('#simple-fields .build-review').append(actions);
   }
   if(simpleStep===0){
     const fields=$('#simple-form').elements;
     bindBuildLogin($('#simple-fields'));
     const updatePlacementPreview=()=>{
-      const values=[fields.node.value,fields.cores.value&&fields.cores.value+' vCPU',fields.memory_gb.value&&fields.memory_gb.value+' GiB RAM'];
+      const values=[fields.node.value,fields.bridge?.value,fields.cores.value&&fields.cores.value+' vCPU',
+        fields.memory_gb.value&&fields.memory_gb.value+' GiB RAM',fields.disk?.value&&fields.disk.value+' GiB disk'];
       $('#placement-preview').textContent=values.filter(Boolean).join(' · ');
     };
-    fields.cores.oninput=fields.memory_gb.oninput=updatePlacementPreview;
+    for(const field of [fields.cores,fields.memory_gb,fields.bridge,fields.disk])field?.addEventListener('input',updatePlacementPreview);
     updatePlacementPreview();
     if(fields.count){
       const preview=$('#batch-names');
@@ -625,8 +594,26 @@ document.addEventListener('click',async e=>{
   }catch(err){notice(err.message)}
 });
 $('#simple-close').onclick=()=>$('#simple-dialog').close();
-$('#simple-dialog').addEventListener('close',()=>{reviewProgress('');$('#simple-retry-iso').hidden=true;simpleBusy=false;simpleDraft=null;simplePlan=null;$('#simple-fields').replaceChildren();$('#simple-error').textContent=''});
-$('#simple-back').onclick=()=>{collectSimple();simpleStep--;drawSimple();focusSimpleStep()};
+$('#simple-dialog').addEventListener('close',()=>{
+  if($('#simple-dialog').open)return;
+  reviewProgress('');$('#simple-retry-iso').hidden=true;
+  simpleBusy=false;simpleDraft=null;simplePlan=null;
+  $('#simple-fields').replaceChildren();$('#simple-error').textContent='';
+});
+function editBuildStep(step){
+  if(simpleBusy||!simpleDraft||step>=simpleStep)return;
+  if(simpleStep===1)collectSimple();
+  simplePlan=null;
+  simpleStep=step;
+  if(step===1)softwareVisited=true;
+  $('#simple-error').textContent='';
+  drawSimple();focusSimpleStep();
+}
+$('#simple-back').onclick=()=>editBuildStep(simpleStep===2?simpleReviewFrom:0);
+$('#simple-steps').onclick=event=>{
+  const button=event.target.closest('[data-edit-step]');
+  if(button)editBuildStep(Number(button.dataset.editStep));
+};
 $('#simple-retry-iso').onclick=()=>loadEditions();
 function reviewProgress(message){
   const el=$('#simple-progress');el.hidden=!message;el.textContent=message;
@@ -634,6 +621,7 @@ function reviewProgress(message){
 async function reviewBuild(draft){
   const settings={...draft,packages:enabledPackageText(draft),memory:Number(draft.memory_gb)*1024,tasks:selectedSoftware(draft)};
   delete settings.scriptSteps;
+  delete settings.software_section;
   if(settings.build_credential_id){delete settings.password;delete settings.username}
   if(draft.os==='ubuntu'&&draft.source_kind!=='cloud')delete settings.profile;
   if(draft.os!=='ubuntu'||draft.source_kind!=='iso')delete settings.ubuntu_install_source;
@@ -663,19 +651,70 @@ async function requestBuildReview(settings,active,progress){
     await new Promise(resolve=>setTimeout(resolve,failures?1500:700));
   }
 }
-$('#simple-form').onsubmit=async e=>{
-  e.preventDefault();if(simpleBusy||$('#simple-next').disabled)return;simpleBusy=true;const draft=simpleDraft;
-  setButtonBusy($('#simple-next'),true);$('#simple-error').textContent='';
+function checkMachineStep(draft){
+  if(draft.os==='windows'){
+    if(draft.source_kind==='template'&&!draft.generalized)throw Error('Confirm the source template has been prepared.');
+    if(draft.source_kind!=='template'&&!draft.edition)throw Error('Choose a readable Windows Server ISO and edition.');
+    if(draft.source_kind!=='template'&&!draft.agent_iso){
+      $('#installation-details').open=true;
+      throw Error('Add a trusted VirtIO guest tools ISO to this node or choose another node.');
+    }
+  }else if(draft.source_kind==='iso'&&!draft.source){
+    if(draft.os==='ubuntu')throw Error('Choose an Ubuntu Server LTS ISO or the cloud image.');
+    throw Error('Choose a '+linuxNames[draft.os]+' installer ISO.');
+  }
+}
+
+async function advanceBuild(quick=false){
+  if(simpleBusy||$('#simple-next').disabled||!simpleDraft)return;
+  if(quick&&(simpleStep!==0||softwareVisited||!$('#simple-form').reportValidity()))return;
+  const draft=simpleDraft;
+  simpleBusy=true;
+  setBuildBusy(true,quick);
+  $('#simple-error').textContent='';
   try{
+    if(simpleStep===2){
+      const fields=$('#simple-form').elements;
+      if(!fields.confirmed.checked)throw Error('Confirm the machines and software before creating.');
+      $('#simple-fields').inert=true;
+      const result=await api('simple/run',{plan_id:simplePlan.id,confirmed:true,risk_confirmed:!!fields.risk_confirmed?.checked});
+      submittedBuilds(result.jobs);
+      if(simpleDraft===draft)$('#simple-dialog').close();
+      await refresh();
+      return;
+    }
     collectSimple();
-    if(simpleStep===0){if(draft.os==='windows'&&draft.source_kind==='template'&&!draft.generalized)throw Error('Confirm the source template has been prepared.');if(draft.os==='windows'&&draft.source_kind!=='template'&&!draft.edition)throw Error('Choose a readable Windows Server ISO and edition.');if(['rocky','debian'].includes(draft.os)&&draft.source_kind==='iso'&&!draft.source)throw Error('Choose a '+linuxNames[draft.os]+' installer ISO.');if(draft.os==='ubuntu'&&draft.source_kind==='iso'&&!draft.source)throw Error('Choose an Ubuntu Server LTS ISO or the cloud image.');simpleStep=1;drawSimple();focusSimpleStep()}
-    else if(simpleStep===1){$('#simple-back').disabled=true;$('#simple-next').textContent='Preparing review…';$('#simple-fields').inert=true;const plan=await reviewBuild(draft);if(simpleDraft!==draft)return;simplePlan=plan;simpleStep=2;drawSimple();focusSimpleStep()}
-    else{if(!draft.confirmed)throw Error('Confirm the machines and software before creating.');const result=await api('simple/run',{plan_id:simplePlan.id,confirmed:true,risk_confirmed:!!draft.risk_confirmed});submittedBuilds(result.jobs);if(simpleDraft===draft)$('#simple-dialog').close();await refresh();}
-  }catch(err){if(simpleDraft===draft)$('#simple-error').textContent=err.message}
-  finally{
+    if(simpleStep===0){
+      checkMachineStep(draft);
+      if(!quick){
+        softwareVisited=true;
+        simpleStep=1;drawSimple();
+        return;
+      }
+    }
+    if(!supportsDomainBuild(draft)&&draft.scriptSteps.some(step=>isDomainChange(step.ref.id))){
+      $('#simple-fields [data-section=scripts]').click();
+      throw Error(domainBuildWarning);
+    }
+    $('#simple-fields').inert=true;
+    const plan=await reviewBuild(draft);
+    if(simpleDraft!==draft)return;
+    simplePlan=plan;
+    simpleReviewFrom=simpleStep;
+    simpleStep=2;drawSimple();
+  }catch(err){
+    if(simpleDraft===draft)$('#simple-error').textContent=err.message;
+  }finally{
     if(simpleDraft===draft){
-      simpleBusy=false;reviewProgress('');$('#simple-fields').inert=false;$('#simple-back').disabled=false;setButtonBusy($('#simple-next'),false);
-      if(simpleStep===1)$('#simple-next').textContent='Review build';
+      simpleBusy=false;
+      reviewProgress('');$('#simple-fields').inert=false;
+      setBuildBusy(false,quick);
+      if(!$('#simple-error').textContent)focusSimpleStep();
     }
   }
+}
+$('#simple-quick').onclick=()=>advanceBuild(true);
+$('#simple-form').onsubmit=event=>{
+  event.preventDefault();
+  return advanceBuild();
 };

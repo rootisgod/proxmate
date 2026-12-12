@@ -1,0 +1,71 @@
+- name: Check membership and wait for the domain's DNS records
+  ansible.windows.win_powershell:
+    parameters:
+      DomainName: "{{ domain_name }}"
+      ControllerAddress: "{{ controller_address }}"
+      ControllerName: "{{ controller_name }}"
+    script: |
+      param([string]$DomainName, [string]$ControllerAddress, [string]$ControllerName)
+      $Ansible.Changed = $false
+      $machine = Get-CimInstance Win32_ComputerSystem
+      if ($machine.DomainRole -ge 4) { throw 'A domain controller cannot be joined as a member.' }
+      if ($machine.PartOfDomain) {
+          if ($machine.Domain -ne $DomainName) { throw 'This machine already belongs to another domain.' }
+          $Ansible.Result = 'member'
+          return
+      }
+      $query = "_ldap._tcp.dc._msdcs.$DomainName."
+      if ($ControllerAddress) {
+          $records = Resolve-DnsName -Name $query -Type SRV -DnsOnly -Server $ControllerAddress -ErrorAction Stop
+          $expected = "$ControllerName.$DomainName"
+          if (!($records | Where-Object { $_.Type -eq 'SRV' -and $_.NameTarget.TrimEnd('.') -eq $expected })) {
+              throw 'The selected controller does not advertise this domain.'
+          }
+          $adapters = @(Get-NetIPConfiguration -ErrorAction Stop | Where-Object { $_.NetAdapter.Status -eq 'Up' -and $_.IPv4Address })
+          if ($adapters.Count -ne 1) { throw 'DNS setup requires one active IPv4 adapter.' }
+          $dns = Get-DnsClientServerAddress -InterfaceIndex $adapters[0].InterfaceIndex -AddressFamily IPv4 -ErrorAction Stop
+          if (!$dns) { throw 'The IPv4 DNS client is unavailable.' }
+          if (($dns.ServerAddresses -join ',') -ne $ControllerAddress) {
+              Set-DnsClientServerAddress -InputObject $dns -ServerAddresses $ControllerAddress -ErrorAction Stop
+              Clear-DnsClientCache -ErrorAction Stop
+              $Ansible.Changed = $true
+          }
+      }
+      $records = Resolve-DnsName -Name $query -Type SRV -DnsOnly -ErrorAction Stop
+      if (!($records | Where-Object Type -eq 'SRV')) { throw 'DNS has no controller for this domain.' }
+      if ($ControllerAddress -and !($records | Where-Object { $_.Type -eq 'SRV' -and $_.NameTarget.TrimEnd('.') -eq $expected })) {
+          throw 'DNS does not return the selected controller.'
+      }
+      $Ansible.Result = 'standalone'
+  register: member_preflight
+  until: member_preflight is succeeded
+  retries: 6
+  delay: 10
+
+- name: Join this computer with the supplied account and restart when needed
+  microsoft.ad.membership:
+    state: domain
+    dns_domain_name: "{{ domain_name }}"
+    domain_admin_user: "{{ join_user }}@{{ domain_name }}"
+    domain_admin_password: "{{ join_encoded | b64decode }}"
+    reboot: true
+    reboot_timeout: 900
+  no_log: true
+  when: member_preflight.result == 'standalone'
+
+- name: Verify domain membership and the secure channel
+  ansible.windows.win_powershell:
+    parameters:
+      DomainName: "{{ domain_name }}"
+    script: |
+      param([string]$DomainName)
+      $Ansible.Changed = $false
+      $machine = Get-CimInstance Win32_ComputerSystem
+      if ($machine.DomainRole -ge 4 -or !$machine.PartOfDomain -or $machine.Domain -ne $DomainName) {
+          throw 'The computer is not a member of the requested domain.'
+      }
+      if (!(Test-ComputerSecureChannel -ErrorAction Stop)) { throw 'The secure channel is not ready.' }
+  register: member_ready
+  until: member_ready is succeeded
+  retries: 24
+  delay: 10

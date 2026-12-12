@@ -2,6 +2,7 @@ import importlib
 import os
 import re
 import runpy
+import sqlite3
 import sys
 import threading
 import time
@@ -43,6 +44,35 @@ def test_auth_and_csrf(service):
     assert client.post('/api/jobs', json={'action': 'start', 'vmid': 9000, 'node': 'pve'}).status_code == 403
     assert client.post('/api/logout', json={}, headers={'X-CSRF-Token': login.json['csrf']}).status_code == 200
     assert client.get('/api/jobs').status_code == 401
+
+
+@pytest.mark.parametrize('path', ['/api/login', '/api/simple/editions', '/api/simple/machine',
+                                  '/api/manage/run', '/api/simple/run', '/api/windows/answer-file'])
+def test_wrong_json_type_is_a_client_error_before_work_starts(service, path):
+    app, client = service
+    auth = {'Authorization':'Bearer '+app.API_TOKEN}
+    if path != '/api/login':
+        assert client.post(path, json=[]).status_code == 401
+    for body in ('null','[1,2]','"private value"'):
+        response = client.post(path, data=body, content_type='application/json', headers=auth)
+        assert response.status_code == 400 and 'JSON object' in response.json['error']
+        assert 'private value' not in response.text
+    assert not app.server.machine_requests and not client.get('/api/jobs',headers=auth).json
+
+
+def test_database_closes_handles_after_commit_and_rollback(service):
+    app, _ = service
+    with app.db() as committed:
+        committed.execute("INSERT INTO jobs (id, status) VALUES ('committed', 'succeeded')")
+    with pytest.raises(RuntimeError, match='cancel'):
+        with app.db() as rolled_back:
+            rolled_back.execute("INSERT INTO jobs (id, status) VALUES ('cancelled', 'queued')")
+            raise RuntimeError('cancel')
+    with app.db() as check:
+        assert [row['id'] for row in check.execute('SELECT id FROM jobs')] == ['committed']
+    for connection in (committed, rolled_back, check):
+        with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+            connection.execute('SELECT 1')
 
 
 def test_editor_styles_have_a_fresh_document_nonce(service):

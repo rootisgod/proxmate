@@ -1,12 +1,18 @@
 """Review a portable pack against one server and commit its guided builds atomically."""
 import time
 import uuid
+from urllib.parse import urlencode
 
-from flask import jsonify, request
+from flask import jsonify, redirect, request
+from requests import RequestException
+from werkzeug.exceptions import NotFound
 
 import diagnostics
 import guest_review
+import lab_domain
+import lab_inspection
 import lab_pack
+import lab_power
 import management
 import operations
 
@@ -94,6 +100,7 @@ class LabRuns:
         bindings = fields(data.get('bindings', {}), machines, 'machine mappings')
         secrets = fields(data.get('secrets', {}), machines, 'machine logins')
         inventory = None
+        ident = uuid.uuid4().hex
         reviews, summaries, configs = [], [], []
         existing_ids = set()
         for key in lab_pack.ordered_vms(manifest, stored_order=pack.get('order')):
@@ -114,6 +121,12 @@ class LabRuns:
                     reviews.append(dict(key=key, after=after, mode=mode, **work))
                 else:
                     mode='create'
+                    dns = {}
+                    if isinstance(binding, dict) and 'dns_from' in binding:
+                        binding = dict(binding)
+                        source = binding.pop('dns_from')
+                        lab_domain.bind_dns(machines, key, source, selections, ident)
+                        dns = {'dns_from': source}
                     draft = machine_draft(key, machine, binding, login)
                     if inventory is None: inventory=operations.inventory(include_backups=False)
                     plan, summary = self.simple.review_build(draft,selections=selections,inventory=inventory,other_configs=configs)
@@ -122,7 +135,8 @@ class LabRuns:
                         raise ValueError('The selected Windows edition must match the pack edition: ' + edition)
                     cfg, = plan['configs']
                     configs.append(cfg)
-                    reviews.append(dict(key=key, after=after, mode=mode, build=plan))
+                    reviews.append(dict(key=key, after=after, mode=mode, build=plan, **dns))
+                    summary.update(dns)
                     summary['source'] = dict(kind=machine['source']['kind'],
                                              value=cfg.get('template', {}).get('source', plan['source']))
                     summary['iso_storage'] = cfg.get('iso_storage') or cfg['bootstrap'].get('seed_storage')
@@ -131,7 +145,6 @@ class LabRuns:
                 raise ValueError(key + ': ' + str(exc)) from None
         if any(cfg['vmid'] in existing_ids for cfg in configs):
             raise ValueError('An existing target occupied a proposed new VM ID. Review the lab again.')
-        ident = uuid.uuid4().hex
         dangerous = any(row['plan']['dangerous'] for row in summaries)
         plan = dict(operation='lab-build', name=manifest['name'], server_id=server_id, pack_id=pack_id,
                     machines=reviews, dangerous=dangerous, existing=bool(existing_ids))
@@ -174,6 +187,7 @@ class LabRuns:
                 con.executemany('INSERT INTO job_dependencies VALUES (?,?)',
                                 [(job['id'], jobs[p]) for p in row['after']])
                 machines.append(dict(key=key, mode=mode, after=row['after'], name=cfg['name'], node=cfg['node'],
+                                     **({'dns_from': row['dns_from']} if 'dns_from' in row else {}),
                                      vmid=cfg['vmid'], job_id=job['id'], url=job['url']))
             run = dict(id=ident, server_id=server_id, pack_id=plan['pack_id'], name=plan['name'],
                        dangerous=plan['dangerous'], existing=plan.get('existing', False), created=time.time(), machines=machines)
@@ -220,6 +234,12 @@ class LabRuns:
             return [self.status(con, r) for r in sorted(runs, key=lambda r: r['created'], reverse=True)
                     if r['server_id'] == server_id]
 
+    def deployment(self, ident):
+        matches = self.history(ident)
+        if not matches:
+            raise NotFound('Lab deployment not found on the selected server.')
+        return matches[0]
+
 
 def register(app, manager, simple):
     labs = LabRuns(manager, simple)
@@ -238,7 +258,41 @@ def register(app, manager, simple):
 
     @app.get('/api/simple/labs/runs/<ident>')
     def lab_run(ident):
-        result = labs.history(ident)
-        if not result:
-            return jsonify(error='Lab deployment not found on the selected server.'), 404
-        return jsonify(result[0])
+        return jsonify(labs.deployment(ident))
+
+    @app.post('/api/simple/labs/runs/<ident>/power/plan')
+    def lab_power_plan(ident):
+        data = fields(request.get_json(), ('operation',), 'lab power review')
+        return jsonify(lab_power.review(manager, labs.deployment(ident), data.get('operation')))
+
+    @app.post('/api/simple/labs/runs/<ident>/power/run')
+    def lab_power_run(ident):
+        data = fields(request.get_json(), ('plan_id','confirmed'), 'lab power confirmation')
+        return jsonify(lab_power.confirm(manager, labs.deployment(ident), data)), 202
+
+    @app.post('/api/simple/labs/runs/<ident>/inspect')
+    @app.get('/api/simple/labs/runs/<ident>/console')
+    def lab_inspect(ident):
+        console = request.method != 'POST'
+        if not console:
+            fields(request.get_json(), (), 'deployment inspection')
+        run = labs.deployment(ident)
+        roles = run['machines']
+        if console:
+            roles = [r for r in roles if r['job_id'] == request.args.get('job_id')]
+            if not roles:
+                return jsonify(error='This job does not belong to the deployment.'), 404
+        try:
+            checks = lab_inspection.inspect(manager, run, roles)
+        except (RuntimeError, RequestException, KeyError, ValueError) as exc:
+            diagnostics.event('lab.inspection_failed', **diagnostics.failure(exc))
+            return jsonify(error='Could not check the deployment. Check the server connection and retry.'), 502
+        if not console:
+            return jsonify(id=ident, server_id=run['server_id'], checked_at=time.time(), machines=checks)
+        if not checks[0].get('console_url'):
+            return jsonify(error='This machine changed, stopped or is unavailable. Check the deployment again.'), 409
+        role = roles[0]
+        query = urlencode(dict(console='kvm', novnc=1, node=role['node'], vmid=role['vmid']))
+        return redirect(operations.connection_provider.current()['url'].rstrip('/')+'/?'+query)
+
+    return labs

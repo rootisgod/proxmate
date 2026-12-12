@@ -10,27 +10,31 @@ async function loadGuidedRecipes(area){
   try{
     const recipes=await api('simple/recipes');
     if(!area.isConnected)return;
+    area.hidden=!recipes.length;
     area.innerHTML='<h2>Saved builds</h2>';
-    if(!recipes.length){
-      area.insertAdjacentHTML('beforeend','<p>Choose <strong>Save this build</strong> in a build review or job log to use its settings again.</p>');
-      return;
-    }
+    if(!recipes.length)return;
     for(const recipe of recipes){
       const row=document.createElement('div');row.className='saved-build';
       const label=document.createElement('span');label.textContent=recipe.name;
       const detail=document.createElement('small');
       detail.textContent=(recipe.os==='windows'?'Windows':linuxNames[recipe.os])+' · '+recipe.edition;
       label.append(detail);
+      const remove=buildButton('Remove',async()=>{
+        if(!window.confirm('Remove “'+recipe.name+'” from saved builds?'))return;
+        try{await api('simple/recipes/'+encodeURIComponent(recipe.id)+'/delete',{});await loadGuidedRecipes(area)}
+        catch(error){notice(error.message)}
+      });
+      remove.className='remove-build';
       row.append(label,buildButton('Use build',()=>repeatGuidedBuild(recipe,{recipe_id:recipe.id})),
-        buildButton('Use in lab',()=>openLabDesigner(null,null,recipe.id)),
-        buildButton('Remove',async()=>{
-          if(!window.confirm('Remove “'+recipe.name+'” from saved builds?'))return;
-          try{await api('simple/recipes/'+encodeURIComponent(recipe.id)+'/delete',{});await loadGuidedRecipes(area)}
-          catch(error){notice(error.message)}
-        }));
+        buildButton('Use in lab',()=>openLabDesigner(null,null,recipe.id)),remove);
       area.append(row);
     }
-  }catch(error){if(area.isConnected)area.textContent='Saved builds could not be loaded. '+error.message}
+    filterBuildShelf(area,'Search saved builds');
+  }catch(error){
+    if(!area.isConnected)return;
+    area.hidden=false;
+    area.replaceChildren('Saved builds could not be loaded. '+error.message+' ',buildButton('Retry',()=>loadGuidedRecipes(area)));
+  }
 }
 
 function saveGuidedRecipe(source,name){
@@ -43,18 +47,22 @@ function saveGuidedRecipe(source,name){
   },'Save build');
 }
 
-async function repeatGuidedBuild(recipe,reuse){
+async function repeatGuidedBuild(recipe,reuse,previous={}){
+  const server=serverInfo.id,origin=view,fromReview=$('#manage-fields').firstElementChild;
   const windows=recipe.os==='windows';
   let defaults;
   try{defaults=await api('manage/credentials/defaults')}catch(error){notice(error.message);return}
-  const fields=wf('name','New machine name','','text','required maxlength="12" pattern="[A-Za-z][A-Za-z0-9\\-]{0,11}" autofocus')+
-    buildLoginChoice(recipe.os,defaults,undefined,recipe.username)+
+  if(serverInfo.id!==server||view!==origin||fromReview!==$('#manage-fields').firstElementChild)return;
+  const fields=wf('name','New machine name',previous.name||'','text','required maxlength="12" pattern="[A-Za-z][A-Za-z0-9\\-]{0,11}" autofocus')+
+    buildLoginChoice(recipe.os,defaults,previous.build_credential_id,recipe.username)+
     (recipe.password_login?wf(windows?'password':recipe.os==='ubuntu'?'ubuntu_password':'linux_password',windows?'New Administrator password':'New guest password','','password',
       'required minlength="12" maxlength="128" autocomplete="new-password"'):'')+
-    (recipe.domain_name?wf('domain_name','New forest DNS name','','text','required maxlength="253" placeholder="lab.example.test"')+
+    (recipe.join_user?wf('domain_name','Domain DNS name',previous.domain_name||recipe.domain_name,'text','required maxlength="253"')+
+      wf('join_password','Password for '+esc(recipe.join_user)+' on the destination domain','','password','required minlength="12" maxlength="128" autocomplete="new-password"'):
+      recipe.domain_name?wf('domain_name','New forest DNS name',previous.domain_name||'','text','required maxlength="253" placeholder="lab.example.test"')+
       wf('dsrm_password','Directory Services Restore Mode (DSRM) password','','password','required minlength="12" maxlength="128" autocomplete="new-password"'):'')+
     (recipe.needs_key_source?'<p>Supply the workstation key source again for this older build.</p>'+
-      wf('github_username','GitHub username','','text','maxlength="39"')+wf('ssh_public_key','Or paste an SSH public key','','text','maxlength="8192"'):'')+
+      wf('github_username','GitHub username',previous.github_username||'','text','maxlength="39"')+wf('ssh_public_key','Or paste an SSH public key',previous.ssh_public_key||'','text','maxlength="8192"'):'')+
     (windows&&recipe.source_kind==='template'?wc('generalized','I verified this source template was prepared with Sysprep and the QEMU Guest Agent.'):'');
   mgDialog('Create another '+(recipe.purpose==='template'?'template':'VM'),
     '<p>'+esc(recipe.name||recipe.edition)+'</p>'+fields+'<p role="status" id="repeat-progress"></p>',async values=>{
@@ -62,11 +70,14 @@ async function repeatGuidedBuild(recipe,reuse){
     const active=()=>progress.isConnected&&$('#manage-dialog').open;
     const plan=await requestBuildReview({...values,reuse},active,message=>{progress.textContent=message});
     if(!active()||!plan)return;
+    const retained=Object.fromEntries(['name','domain_name','build_credential_id','github_username','ssh_public_key']
+      .filter(key=>Object.hasOwn(values,key)).map(key=>[key,values[key]]));
     mgDialog('Review new '+(recipe.purpose==='template'?'template':'VM'),buildReview(plan,windows),async confirmation=>{
       const result=await api('simple/run',{plan_id:plan.id,confirmed:!!confirmation.confirmed,risk_confirmed:!!confirmation.risk_confirmed});
       submittedBuilds(result.jobs);
       $('#manage-dialog').close();await refresh();
-    },'Create '+(recipe.purpose==='template'?'template':'VM'));
+    },'Create '+(recipe.purpose==='template'?'template':'VM'),()=>repeatGuidedBuild(recipe,reuse,retained));
+    for(const input of $('#manage-fields .build-review').querySelectorAll('[type=checkbox]'))input.required=true;
     $('#manage-fields .build-review').append(reviewedLabExport(plan));
   },'Review build');
   bindBuildLogin($('#manage-fields'));
