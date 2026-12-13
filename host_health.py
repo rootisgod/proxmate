@@ -162,12 +162,18 @@ def guest_checks(vm, details, bindings, expiring, now):
 
 def timer_checks(timers, now):
     for timer in timers:
-        if timer['enabled'] and timer['scope'].endswith('/expire-lab'):
+        temporary=timer['scope'].startswith('temporary/')
+        if timer['enabled'] and temporary and timer['payload']['operation']=='delete':
+            due=timer['due']
+            yield issue('machines','urgent' if due-now<DAY else 'review','Temporary VM deletion scheduled',
+                        timer['label']+'. Choose Keep VM in Schedules before it queues.',view='schedules',due=due)
+        elif timer['enabled'] and timer['scope'].endswith('/expire-lab'):
             due=timer['due']
             yield issue('labs','urgent' if due-now<DAY else 'review','Lab deletion scheduled',
                         timer['label']+'. Cancel before it queues to keep these machines.',view='schedules',due=due)
         elif not timer['enabled'] and now-WEEK<=timer['due']<=now and str(timer.get('outcome','')).startswith('Missed'):
-            yield issue('labs' if timer['scope'].startswith('lab/') else 'snapshots','review','Missed maintenance window',
+            section='machines' if temporary else 'labs' if timer['scope'].startswith('lab/') else 'snapshots'
+            yield issue(section,'review','Missed maintenance window',
                         timer['label']+'. Check current state before scheduling again.',view='schedules')
 
 

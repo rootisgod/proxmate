@@ -5,6 +5,7 @@ import diagnostics
 import job_queue
 import lab_checkpoints
 import lab_membership
+import maintenance_timers
 import operations
 import vm_edits
 import vm_hardware
@@ -82,6 +83,7 @@ def delete_guest(manager, client, target, cfg, log, *, member=None):
         if row and manager.decode(row['value']).get('machine_identity')==target['machine']:
             con.execute("DELETE FROM records WHERE kind='connections' AND id=?",(key,))
         vm_snapshots.retire_expiries(manager,con,target)
+        maintenance_timers.retire_vm(manager,con,target)
         if member:
             lab_membership.record_removal(manager,con,member)
     log(f"Removed VM {target['vmid']}. Saved logins, backups and job history were retained.")

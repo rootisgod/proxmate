@@ -5,11 +5,12 @@ from decimal import Decimal
 
 from flask import jsonify, request
 
+import guided_recipes
 import lab_exchange
 from lab_pack import HARDWARE_LIMITS
 import management
 import operations
-from vm_config import configured_platform, lab_machine_identity
+from vm_config import configured_platform, lab_machine_identity, stable_identity
 
 
 def boot_disk_gib(config):
@@ -53,10 +54,10 @@ def hardware(config, resource):
             HARDWARE_LIMITS[key][0] <= value <= HARDWARE_LIMITS[key][1]}
 
 
-def guided_source(manager, vmid, config):
+def matching_builds(manager, vmid, config):
     identity = lab_machine_identity(config)
     if identity is None:
-        return None
+        return
     with manager.db() as con:
         records = con.execute("""SELECT b.value FROM records b JOIN jobs j ON j.id=b.id
             WHERE b.kind='builds' AND j.action='simple' ORDER BY j.created DESC""")
@@ -64,15 +65,41 @@ def guided_source(manager, vmid, config):
             build = manager.decode(row['value'])
             # VM IDs span the cluster. Names and nodes can change during the guest's lifetime.
             if build.get('vmid') == vmid and build.get('machine_identity') == identity:
-                try:
-                    # The exporter checks the selected server before returning frozen public choices.
-                    return lab_exchange.editable_source(manager, build['id'])
-                except ValueError:
-                    continue
+                yield build['id']
+
+
+def guided_source(manager, vmid, config):
+    for ident in matching_builds(manager, vmid, config):
+        try:
+            # The exporter checks the selected server before returning frozen public choices.
+            return lab_exchange.editable_source(manager, ident)
+        except ValueError:
+            continue
     return None
 
 
 def register(app, manager, lifecycle):
+    @app.post('/api/simple/machine/build-source')
+    def similar_machine_source():
+        data = request.get_json()
+        target = management.target(data)
+        if set(data) != {'node', 'vmid', 'identity'} or not data['identity']:
+            raise ValueError('Select a VM with a stable identity.')
+        with operations.proxmox_session() as client:
+            resource, config = lifecycle.guest(client, target, False)
+        if config.get('template') or stable_identity(config) != data['identity']:
+            raise ValueError('VM identity changed. Refresh the machine before copying its settings.')
+        result = dict(sizing=hardware(config, resource))
+        for ident in matching_builds(manager, target['vmid'], config):
+            try:
+                recipe = guided_recipes.from_job(lab_exchange.job_payload(manager, ident))
+                if recipe and recipe['settings']['purpose']=='vm':
+                    result.update(original=guided_recipes.description(recipe), job_id=ident)
+                    break
+            except (KeyError, TypeError, ValueError):
+                continue  # Older records may lack a reusable build.
+        return jsonify(result)
+
     @app.post('/api/simple/labs/machine-source')
     def lab_machine_source():
         data = request.get_json()

@@ -19,6 +19,8 @@ LABELS = {
     'winrm-setup': 'Set up WinRM', 'start': 'Power on', 'shutdown': 'Shut down',
     'iso-upload':'Upload ISO', 'iso-download':'Download ISO', 'iso-delete':'Delete ISO', 'iso-checksum':'Check ISO checksum',
     'auto-shutdown':'Scheduled lab shutdown', 'expire-lab':'Expire and delete lab', 'delete-lab':'Delete lab machines',
+    'temporary-shutdown':'Shut down temporary VM', 'temporary-delete':'Delete temporary VM',
+    'check-updates':'Check guest updates', 'install-updates':'Install guest updates',
     'checkpoint':'Save lab checkpoint','restore-checkpoint':'Restore lab checkpoint','delete-checkpoint':'Delete lab checkpoint',
 }
 
@@ -26,6 +28,14 @@ LABELS = {
 def public_fields(payload, status):
     """Shared projection for legacy jobs, single-job detail and paged history."""
     action = payload['action']
+    if action=='temporary-vm':
+        return dict(operation='temporary-'+payload['operation'], server_id=payload['server_id'],
+                    target={k:payload[k] for k in ('node','vmid','name')})
+    if action=='guest-updates':
+        plan=payload['plan']
+        targets=[{k:t[k] for k in ('node','vmid','name')} for t in plan['targets']]
+        return dict(operation=plan['mode']+'-updates',server_id=payload['server_id'],targets=targets,
+                    target=targets[0] if len(targets)==1 else {},snapshot_before=plan['snapshot_before'],reboot=plan['reboot'])
     if action=='iso-job':
         return dict(operation=payload['plan']['operation'],target=dict(node=payload['node'],filename=payload['filename']))
     if action in ('lab-power','lab-maintenance'):

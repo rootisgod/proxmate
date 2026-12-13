@@ -1,7 +1,8 @@
 // Each machine section is linkable. Slow results belong to the original tab only.
 const machineTabs=[
   ['overview','Overview','grid'],['performance','Performance','activity'],['hardware','Hardware','cpu'],
-  ['network','Network','diagram-2'],['snapshots','Snapshots','clock-history'],['backups','Backups','archive']
+  ['network','Network','diagram-2'],['snapshots','Snapshots','clock-history'],['backups','Backups','archive'],
+  ['troubleshoot','Troubleshoot','tools']
 ];
 
 function machineRoute(page){
@@ -39,6 +40,8 @@ function selectMachineTab(page,section,push){
     if(a.dataset.vmSection===section)a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
   }
+  if(section==='troubleshoot')return troubleshootMachine(page);
+  discoverMachineRemote(page);
   if(overview)return;
   if(section==='backups')return drawMachineBackups(page);
   if(section==='snapshots')return drawMachineSnapshots(page);
@@ -83,7 +86,7 @@ function hardwarePanel(d){
   const boot=h.boot_order.filter(Boolean).map((slot,i)=>'<span><b>'+(i+1)+'</b>'+esc(slot)+'</span>').join('');
   const tags=h.tags.map(t=>'<span>'+esc(t)+'</span>').join('');
   return (h.locked?'<p role="status">This VM is locked. Wait for its current operation to finish before making changes.</p>':'')+
-    '<div class="vm-grid">'+vmPanel('Machine settings','sliders',vmButton('Edit','settings'),
+    '<div class="vm-grid">'+vmPanel('Machine settings','sliders',vmButton('Edit','settings')+(d.identity?vmButton('Create similar','similar'):''),
       '<div class="vm-tags">'+(tags||'<small>No tags</small>')+'</div><p class="vm-description">'+esc(h.description||'No notes yet.')+'</p>'+
       '<small>'+(h.onboot?'Starts automatically with the host':'Manual startup')+(h.protected?' · Protected':'')+'</small>')+
     vmPanel('Compute & boot','cpu','',

@@ -154,6 +154,7 @@ async function open(current) {
   rfb.addEventListener('connect', () => {
     clearTimeout(current.timer);
     if (session !== current) return;
+    localWorkspace.connected(params.get('server'),reply,'console');
     $('#tools').hidden = false;
     $('#full').hidden = !document.fullscreenEnabled;
     label($('#size'), 'Actual size');

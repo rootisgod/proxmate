@@ -27,7 +27,7 @@ function managementRender(){
       '<button data-lc="helper">Guest bootstrap helper</button><button data-view="scripts">Script library</button></div>';
     return true;
   }
-  const headings={groups:['VM groups','Save useful sets of machines. Every run reviews the exact targets.'],recipes:['Build recipes','Reuse a build configuration and an ordered set of follow-up tasks.'],schedules:['Scheduled maintenance','Explicitly enabled schedules. All times and maintenance windows are UTC. Missed runs are skipped.']};
+  const headings={groups:['VM groups','Save useful sets of machines. Every run reviews the exact targets.'],recipes:['Build recipes','Reuse a build configuration and an ordered set of follow-up tasks.'],schedules:['Scheduled maintenance','Recurring schedules use UTC. One-time actions show your local time. Missed runs are skipped.']};
   let html=title(...headings[view],mgButton(view==='recipes'?'Create in build wizard':view==='schedules'?'Schedule an operation':'Add group','new-'+view));
   if(view==='groups')html+=recordTable(['Group','Members','Actions'],mg.groups.map(g=>[
       `${esc(g.name)}`,
@@ -55,12 +55,13 @@ async function drawMaintenanceTimers(host){
   try{
     const timers=await api('simple/timers');
     if(!host.isConnected)return;
-    const pending=timers.filter(t=>t.enabled),past=timers.filter(t=>!t.enabled).slice(0,12);
+    const pending=timers.filter(t=>t.enabled).sort((a,b)=>a.due-b.due),past=timers.filter(t=>!t.enabled).slice(0,12);
     const when=t=>new Date(t.due*1000).toLocaleString();
-    host.innerHTML=(pending.length?pending.map(t=>vmRow(t.label,when(t),
+    host.innerHTML=(pending.length?pending.map(t=>t.temporary?timerRow(t):vmRow(t.label,when(t),
       '<button type="button" data-cancel-timer="'+esc(t.id)+'">Cancel timer</button>')).join(''):'<p>No pending timers.</p>')+
       (past.length?'<details><summary>Recent timers</summary>'+past.map(t=>vmRow(t.label,when(t)+' · '+t.outcome,
         t.job_id?'<button type="button" data-log="'+esc(t.job_id)+'">View job</button>':'')).join('')+'</details>':'');
+    bindLifetimeControls(host,pending,()=>drawMaintenanceTimers(host));
     host.onclick=event=>{
       const button=event.target.closest('[data-cancel-timer]');
       const timer=pending.find(t=>t.id===button?.dataset.cancelTimer);

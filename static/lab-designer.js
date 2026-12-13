@@ -1,8 +1,8 @@
 /* The role designer edits portable settings and delegates ordered tasks to the shared script editor. */
-async function openLabDesigner(packId = null, initialScriptId = null, recipeId = null) {
+async function openLabDesigner(packId = null, initialScriptId = null, recipeId = null, starter = null) {
   if (typeof packId !== 'string') packId = null;
   const heading = packId ? 'Edit lab copy' : 'Create lab';
-  const loading = labStep(heading, '<p>Loading machines and scripts…</p>', 'Retry', '', () => openLabDesigner(packId,initialScriptId,recipeId));
+  const loading = labStep(heading, '<p>Loading machines and scripts…</p>', 'Retry', '', () => openLabDesigner(packId,initialScriptId,recipeId,starter));
   setButtonBusy($('#lab-next'),true);
   try {
     const [catalog,options,recipes,pack,recipe] = await Promise.all([
@@ -13,7 +13,10 @@ async function openLabDesigner(packId = null, initialScriptId = null, recipeId =
     if (pack && pack.machines.some(m => (m.editable_tasks || []).length !== (m.tasks || []).length)) {
       throw Error('The step definitions for this pack could not be loaded. Reopen it before editing.');
     }
-    if (labActive(loading)) designLab(catalog,options,recipes,{pack,initialScriptId,recipe});
+    if (starter?.machines.some(m => m.tasks.some(step => !catalog.some(task => task.id === step.id)))) {
+      throw Error('A blueprint script is missing. Refresh the dashboard to load the current catalog.');
+    }
+    if (labActive(loading)) designLab(catalog,options,recipes,{pack,initialScriptId,recipe,starter});
   } catch (error) {
     if (labActive(loading)) {
       $('#lab-error').textContent = error.message;
@@ -228,7 +231,7 @@ function designLab(catalog, options, recipes, {pack, initialScriptId, recipe, st
   if (starter) {
     for (const m of starter.machines) {
       const steps = m.tasks.map(({id,params}) => ({item:catalog.find(t => t.id === id),ref:{id},params}));
-      const machine = add({name:m.key,os:m.os,source:m.source,steps});
+      const machine = add({name:m.key,os:m.os,source:m.source,settings:m.settings,steps});
       for (const parent of machines.filter(other => m.after.includes(other.key.value))) machine.after.add(parent.uid);
     }
     dependencies();selectMachine(machines[0]);

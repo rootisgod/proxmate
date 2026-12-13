@@ -1,4 +1,4 @@
-"""One-off, server-bound approvals for snapshot expiry and lab maintenance."""
+"""One-off, server-bound approvals for snapshot expiry, temporary VMs and labs."""
 import time
 import uuid
 
@@ -23,7 +23,46 @@ def records(manager, con):
 
 
 def public(item):
-    return {k:item[k] for k in ('id','scope','label','due','enabled','job_id','outcome') if k in item}
+    result={k:item[k] for k in ('id','scope','label','due','enabled','job_id','outcome') if k in item}
+    target=item.get('payload',{})
+    if target.get('action')=='temporary-vm':
+        result['temporary']=dict(node=target['node'], vmid=target['vmid'], name=target['name'],
+                                 identity=target['machine'], action=target['operation'], build_id=target['build_id'])
+    return result
+
+
+def validate_hours(hours):
+    if type(hours) is not int or hours not in (1,4,8,24,72,168):
+        raise ValueError('Choose 1, 4, 8, 24, 72 or 168 hours.')
+
+
+def matching_vm_timers(timers, target, identity):
+    server_id=operations.connection_provider.current()['id']
+    for timer in timers:
+        payload=timer.get('payload',{})
+        if (timer['enabled'] and timer['server_id']==server_id and payload.get('action')=='temporary-vm'
+                and payload['machine']==identity and all(payload[k]==target[k] for k in ('node','vmid'))):
+            yield timer
+
+
+def for_machine(manager, target, identity):
+    timer=next(matching_vm_timers(manager.all('maintenance-timers'),target,identity),None)
+    return public(timer) if timer else None
+
+
+def pending(manager, con, data):
+    if not isinstance(data.get('id'),str) or data.get('confirmed') is not True:
+        raise ValueError('Confirm the timer change.')
+    server_id=operations.connection_provider.current()['id']
+    for timer in records(manager,con):
+        if timer['id']==data['id'] and timer['server_id']==server_id and timer['enabled']:
+            return timer
+    raise ValueError('This timer is no longer pending. Check Activity.')
+
+
+def retire_vm(manager, con, target):
+    for timer in list(matching_vm_timers(records(manager,con),target,target['machine'])):
+        save(manager,con,timer,'VM removed')
 
 
 def save(manager, con, item, outcome):
@@ -66,13 +105,25 @@ def register(app, manager):
     @app.post('/api/simple/timers/cancel')
     def cancel_timer():
         data = request.get_json()
-        if not isinstance(data.get('id'),str) or data.get('confirmed') is not True:
-            raise ValueError('Confirm the timer to cancel.')
         with manager.db() as con:
             con.execute('BEGIN IMMEDIATE')
-            timer = next((t for t in records(manager,con) if t['id']==data['id'] and
-                          t['server_id']==operations.connection_provider.current()['id']),None)
-            if not timer or not timer['enabled']:
-                raise ValueError('This timer is no longer pending. Check Activity.')
+            timer = pending(manager,con,data)
             save(manager,con,timer,'Cancelled')
+        return jsonify(public(timer))
+
+    @app.post('/api/simple/timers/extend')
+    def extend_timer():
+        data=request.get_json()
+        validate_hours(data.get('hours'))
+        with manager.db() as con:
+            con.execute('BEGIN IMMEDIATE')
+            timer=pending(manager,con,data)
+            if timer['payload'].get('action')!='temporary-vm':
+                raise ValueError('Only temporary VM timers can be extended.')
+            if (set(data)!={'id','due','hours','confirmed'} or type(data.get('due')) is not int or
+                    timer['due']!=data['due'] or timer['due']<=time.time()):
+                raise ValueError('The expiry has changed or passed. Refresh Schedules.')
+            timer['due']+=data['hours']*3600
+            con.execute("UPDATE records SET value=? WHERE kind='maintenance-timers' AND id=?",
+                        (manager.encode(timer),timer['id']))
         return jsonify(public(timer))

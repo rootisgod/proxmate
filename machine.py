@@ -10,6 +10,7 @@ from flask import jsonify, request
 import backup_coverage
 import management
 import operations
+import maintenance_timers
 import diagnostics
 import vm_hardware
 import winrm_setup
@@ -256,7 +257,9 @@ def register(app, manager, lifecycle):
             suggested=current_login or (None if existing.get('machine_identity') else suggested)
         credential=manager.find('credentials',existing.get('credential_id')) or {}
         verified_at=management.verified_login_time(existing,identity,credential.get('updated'))
+        timer=maintenance_timers.for_machine(manager,target,identity)
         return jsonify(**target, identity=identity,name=resource.get('name') or config.get('name'),
+            **({'temporary_timer':timer} if timer else {}),
             status=resource.get('status'),cores=resource.get('maxcpu'),memory=resource.get('maxmem'),**discovery,
             hardware=vm_hardware.summary(config), uptime=resource.get('uptime'), cpu=resource.get('cpu'),
             memory_used=resource.get('mem'),

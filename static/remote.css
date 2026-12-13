@@ -25,7 +25,7 @@ label { display:block; margin:12px 0 5px; font-weight:550; font-size:14px; }
 input:not([type=checkbox]),textarea,#start { display:block; width:100%; }
 #saved-row { display:flex; align-items:center; gap:9px; padding:12px; background:var(--accent-soft); border-radius:9px; cursor:pointer; }
 #saved { accent-color:var(--action); width:18px; height:18px; flex:none; }
-#back { display:block; text-align:center; margin-top:15px; font-size:14px; }
+#back,#diagnose { display:block; text-align:center; margin-top:15px; font-size:14px; }
 #screen { touch-action:none; overflow:hidden; cursor:none; outline:none; }
 .console #screen { width:100%; height:100%; cursor:auto; }
 .console #control[aria-pressed=false] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent-line); }
@@ -44,6 +44,7 @@ input:not([type=checkbox]),textarea,#start { display:block; width:100%; }
   .console #control span { display:inline; white-space:nowrap; }
 }
 #typing { display:none; }
+#error:empty ~ #diagnose { display:none; }
 @media (any-pointer:coarse) {
   #typing { display:flex; }
 }

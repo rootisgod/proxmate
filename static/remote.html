@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/static/editor-assets/icons/bootstrap-icons.min.css">
   <link rel="stylesheet" href="/static/remote.css">
   <script src="/static/theme.js"></script>
+  <script src="/static/local-preferences.js"></script>
   <script type="module" src="/static/editor-assets/remote.js"></script>
 </head>
 <body>
@@ -39,6 +40,7 @@
     </fieldset>
     <p role="alert" id="error"></p>
     <button class="primary" id="start" hidden>Connect</button>
+    <a id="diagnose" hidden>Troubleshoot this VM</a>
     <a href="/#machines" id="back">Back to Inventory</a>
   </form>
   <div id="screen" tabindex="0" role="application" aria-label="Remote session" hidden></div>

@@ -94,7 +94,8 @@ function renderMediaWorkspace() {
       '<select name="media_node">'+(nodes.map(n=>'<option value="'+esc(n.node)+'">'+esc(n.node)+'</option>').join('')||'<option>No online servers</option>')+'</select></label></div>'+
       '<div class="media-readiness" role="group" aria-label="Filter files by installer family"></div>'+
       '<div class="media-readiness-actions"><button type="button" class="primary" data-check-group>Check installers</button>'+
-      '<span>Checks one candidate for each unverified system on this server.</span></div>'+
+      '<span>Checks one candidate for each unverified system on this server.</span>'+
+      (listing.downloads?.some(d=>d.evaluation_page)?'<button type="button" data-get-eval><span class="bi bi-windows" aria-hidden="true"></span> Windows Server 2025 trial</button>':'')+'</div>'+
       '<div class="media-warnings">'+listing.warnings.map(w=>'<p>'+esc(w)+'</p>').join('')+
       (!nodes.length?'<p>No online Proxmox server is available for media checks.</p>':'')+'</div>'+
       (!listing.ssh_configured?'<p class="media-config">A verified SSH connection is required to inspect Proxmox storage. <button type="button" data-view="server">Server settings</button></p>':'')+
@@ -206,6 +207,7 @@ function renderMediaWorkspace() {
     const d=button.dataset;
     const original=listing,active=()=>current()&&listing===original&&view==='media';
     if(button.hasAttribute('data-add-iso'))return addIso(listing,active,load);
+    if(button.hasAttribute('data-get-eval'))return addIso(listing,active,load,listing.downloads.find(d=>d.evaluation_page).id);
     if(d.isoDetails!=null)return isoDetails(listing,listing.files[Number(d.isoDetails)],active,load);
     if (button.matches('.media-refresh,[data-retry-list]'))return withBusyButton(button,()=>load());
     if (button.hasAttribute('data-reset-node')){load('');return;}

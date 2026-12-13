@@ -2,6 +2,8 @@
 
 A lab pack describes how to create a lab on a fresh Proxmate installation. Keep its files in Git and share a ZIP with `lab.yaml` at the root. From the folder, use `zip -r ../lab.zip lab.yaml tasks/` or PowerShell's `Compress-Archive -Path lab.yaml,tasks -DestinationPath ../lab.zip`. The receiver needs Proxmate, compatible installation media or prepared templates, and guest access to any repositories the installer or tasks use. The dashboard includes a downloadable Ubuntu cloud example with one package and one bundled Ansible task.
 
+**Labs → Blueprints** supplies editable starting points. `GET /api/simple/labs/blueprints` returns each starter's operator guidance and its `design`, a ready-to-edit authoring request for `POST /api/simple/labs/packs`. Saving resolves the listed script references and writes a standard create-only v1 pack. The ZIP remains usable without the gallery. Local media, credentials, member DNS choices and deployment approval stay on the destination dashboard.
+
 ## File format
 
 Version 1 defines new guests. Version 2 adds task lists for existing VMs and can mix these with newly provisioned machines. The dashboard writes version 1 for a create-only lab and version 2 when any role uses an existing VM. A dashboard that supports only version 1 rejects a version 2 pack.

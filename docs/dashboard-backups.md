@@ -2,6 +2,8 @@
 
 Manual lab test checkmarks are browser-local, deployment-owned preferences. They never reach the dashboard database and are excluded from both backup formats.
 
+Home startup choice, starred VMs and saved lab IDs, selected icons, maintenance display deadlines, the notification read time and recent browser connections are also deployment-owned browser preferences. They are scoped by origin and server ID and excluded from both formats. A recent connection keeps only node, VM ID, name, connection type and time. It carries no guest address, credential or session token and never authorizes a connection. VM notes remain part of the VM configuration on Proxmox. Troubleshooting explanations are computed on demand.
+
 ## Specification and implementation plan
 
 Protect the work stored in the dashboard and let an administrator move reusable definitions to another cluster. Both operations belong under **Resources → Backup & restore** and must work on a new dashboard before its first connection.
@@ -23,6 +25,10 @@ Lab power jobs belong to **complete dashboard recovery**. Their encrypted job pa
 Capacity readings, selection and backup scan results are temporary UI state. VM backup files stay on Proxmox storage. Neither dashboard export contains those archives or guest disks.
 
 VM action jobs, snapshot expiry and lab maintenance timers are complete recovery data. Their encrypted payloads and results use the existing jobs and records format. Active timers become disabled on restore and require fresh review. Older backups with no timers remain valid. Portable imports contain no timers, running jobs, Proxmox snapshots, VM display sessions, hardware history samples or credentials. Host media and Proxmox disks belong to the deployment. An operator must cancel pending maintenance timers before replacing or disconnecting a server.
+
+Temporary VM lifetimes are complete recovery data. A reviewed single build may have a temporary choice in its encrypted job and a frozen set of writable volumes in the build record. The one-time timer is inserted in the transaction marking the build successful. Full recovery disables it and interrupts unfinished expiry jobs. No timer is inferred for older builds. Neither the timer nor approval to delete survives saving a build for reuse, exporting a lab or importing portable definitions.
+
+Guest update jobs and the latest per-VM summary in encrypted `guest-updates` records are complete recovery data. Results carry the server ID, VM identity, job ID, check time, counts, restart flags and optional snapshot name or fixed failure reason. An older backup simply has no results. Restored results are historical. A restore never queues a check, package install or restart. Portable exports exclude update state and all saved logins. Update repositories, actual guest packages and snapshots remain on the deployment.
 
 Lab checkpoint proofs (lab-checkpoints), verified generation changes following explicit rollback (lab-generations) and the optional removed-role list and retirement time in lab-runs are server-bound complete recovery data. Full restore re-encrypts them with the destination key. They carry no transferable permission to control a new server. Backups without these records work with the original creation identity. Checkpoint images live on Proxmox. Proofs ignore the parent link that can change as older snapshots are deleted. Earlier proofs that included the parent still require an exact match. Removing a member VM or a checkpoint snapshot retires the affected proofs. A restored proof is always rechecked against the live deployment. The portable format excludes all deployment history, checkpoint proofs, generations and timers. Cloning and rebuilding only read placement hints from local creation jobs and always require a fresh review.
 

@@ -105,3 +105,58 @@ function observeJobs(rows,id){
   }
   for(const [status,items] of groups)announceJobs(items,status);
 }
+
+const firstInboxRead=new Map();
+function inboxJobs(){
+  return jobs.filter(job=>!job.server_id||job.server_id===serverInfo?.id)
+    .sort((a,b)=>(b.updated||b.created)-(a.updated||a.created)).slice(0,30);
+}
+
+function updateInbox(){
+  const button=$('#open-inbox'),dot=button.querySelector('span');
+  const rows=inboxJobs(),completed=rows.filter(job=>!activeJob(job));
+  const latest=completed[0]?.updated||completed[0]?.created||0;
+  const server=serverInfo?.id;
+  if(!firstInboxRead.has(server))firstInboxRead.set(server,latest);
+  const saved=preference('preferences').readThrough;
+  const seen=Number.isFinite(saved)?saved:firstInboxRead.get(server);
+  const unread=job=>!activeJob(job)&&(job.updated||job.created)>seen;
+  const count=completed.filter(unread).length;
+  dot.hidden=!count;
+  button.setAttribute('aria-label','Notifications'+(count?' · '+count+' unread':''));
+  if(!$('#job-inbox').open)return;
+  $('[data-read-inbox]').disabled=!count;
+  const target=$('#inbox-items');
+  if(activityError)target.innerHTML='<p role="alert">'+esc(activityError)+'</p>';
+  else target.innerHTML=rows.map(job=>{
+    const destination=job.target?.name||job.targets?.[0]?.name||job.target?.node||'';
+    const timestamp=job.updated||job.created;
+    const line=[destination,Number.isFinite(timestamp)?reportTime(timestamp):''].filter(Boolean).join(' · ');
+    return '<button class="home-job'+(unread(job)?' unread':'')+'" data-inbox-job="'+esc(job.id)+'"><span>'+
+      (unread(job)?'<span class="visually-hidden">Unread </span>':'')+'<strong>'+esc(jobLabel(job))+'</strong>'+
+      '<small>'+esc(line)+'</small></span><span class="pill '+esc(job.status)+'">'+esc(job.status)+'</span></button>';
+  }).join('')||'<p>Job updates will appear here.</p>';
+}
+
+function openInbox(){
+  if($('dialog[open]'))return;
+  $('#job-inbox').showModal();
+  updateInbox();
+}
+document.addEventListener('DOMContentLoaded',()=>{
+  const inbox=$('#job-inbox');
+  $('#open-inbox').onclick=openInbox;
+  $('[data-close-inbox]').onclick=()=>inbox.close();
+  $('[data-open-activity]').onclick=()=>{inbox.close();navigateWorkspace('jobs')};
+  $('[data-read-inbox]').onclick=()=>{
+    const latest=inboxJobs().find(job=>!activeJob(job));
+    if(!latest)return;
+    savePreference('preferences',{...preference('preferences'),readThrough:latest.updated||latest.created});
+    updateInbox();
+  };
+  $('#inbox-items').onclick=event=>{
+    const button=event.target.closest('[data-inbox-job]');
+    if(button){inbox.close();openJobLog(button.dataset.inboxJob)}
+  };
+  window.addEventListener('workspacepreferences',()=>{if(serverInfo)updateInbox()});
+},{once:true});

@@ -132,7 +132,7 @@ function jobConnectionActions(job,log){
   log.before(actions);
 }
 
-async function openMachine(target, push=false, {refreshConnection=false,reviewedIdentity,section}={}){
+async function openMachine(target, push=false, {refreshConnection=false,reviewedIdentity,expectedIdentity,section}={}){
   const keep=!push&&!refreshConnection&&machinePage&&machineKey(machinePage.target)===machineKey(target);
   const page={target,server:serverInfo.id,reviewedIdentity,section:section||(keep&&machinePage.section)||'overview'};
   if(push)history.pushState({},'',machineRoute(page));
@@ -140,16 +140,8 @@ async function openMachine(target, push=false, {refreshConnection=false,reviewed
   try{
     const data=await api('simple/machine',reviewedIdentity?{...target,reviewed_identity:reviewedIdentity}:target);
     if(!currentMachine(page))return;
+    if(expectedIdentity&&expectedIdentity!==data.identity)throw Error('The VM changed. Reopen it from Inventory.');
     page.data=data;renderMachine();
-    if(data.status==='running' && data.identity && data.addresses.length){
-      const target={...page.target,identity:data.identity};
-      api('simple/machine/remote-access',target).then(remote=>{
-        if(currentMachine(page) && remote.kind){
-          page.remoteKind=remote.kind;
-          machineRemote(remote.kind,target,page.server,data.name);
-        }
-      }).catch(()=>{}); // The console is still available when the guest cannot report remote access.
-    }
     if(refreshConnection&&$('#machine-connect'))connectMachine(page);
     try{
       const result=await api('simple/machine/backup',{...target,identity:data.identity});
@@ -168,6 +160,19 @@ async function openMachine(target, push=false, {refreshConnection=false,reviewed
   }
 }
 
+function discoverMachineRemote(page){
+  const data=page.data;
+  if(page.remoteChecked||data.status!=='running'||!data.identity||!data.addresses?.length)return;
+  page.remoteChecked=true;
+  const target={...page.target,identity:data.identity};
+  api('simple/machine/remote-access',target).then(remote=>{
+    if(currentMachine(page)&&remote.kind){
+      page.remoteKind=remote.kind;
+      machineRemote(remote.kind,target,page.server,data.name);
+    }
+  }).catch(()=>{}); // Keep the console available even when discovery fails.
+}
+
 function restoreMachineLocation(){
   const parts=location.hash.split('/');
   if(parts[0]!=='#machine'||!serverInfo?.connected||parts[1]!==serverInfo.id||![4,5].includes(parts.length)||!/^\d+$/.test(parts[3]))return false;
@@ -182,10 +187,20 @@ window.addEventListener('hashchange',()=>{
   if(!restoreMachineLocation()&&view==='machine'){view='machines';machinePage=null;render()}
 });
 
+function renderMachineTimer(page,timer){
+  if(!currentMachine(page))return;
+  const host=$('#machine-expiry');
+  page.data.temporary_timer=timer.enabled?timer:null;
+  if(!timer.enabled)return host.remove();
+  host.innerHTML=timerRow(timer);
+  bindLifetimeControls(host,[timer],updated=>renderMachineTimer(page,updated));
+}
+
 function renderMachine(){
   const page=machinePage;
   if(!page||page.server!==serverInfo?.id){view='machines';render();return}
   workspaceLocation('machine');
+  if(page.section==='troubleshoot'&&page.checksPanel?.isConnected)return;
   const back='<button class="machine-back" data-view="machines">← Inventory</button>';
   const d=page.data;
   if(!d){
@@ -211,21 +226,26 @@ function renderMachine(){
   const rows=d.jobs.map(j=>`<li><button data-log="${esc(j.id)}"><span>${esc(j.operation)}</span><span class="pill ${esc(j.status)}">${esc(j.status)}</span></button></li>`).join('');
   const hosts=d.addresses.map(i=>`<li><span>${esc(i.host)} <small>${esc(i.interface)}</small></span><button data-copy-ip="${esc(i.host)}" aria-label="Copy ${esc(i.host)}">Copy IP</button></li>`).join('');
   $('#content').innerHTML=back+title(esc(guestName),esc(d.node)+' · VM '+esc(d.vmid),
-    `<div class="row-actions machine-controls"><span id="machine-remote"></span>${display?.outerHTML||''}${d.status==='running'?vmButton('Restart','restart'):''}${powerButton(d)}</div>`)+
+    `<div class="row-actions machine-controls"><span id="machine-custom">${guestShortcuts(d)}</span><span id="machine-remote"></span>${display?.outerHTML||''}${d.status==='running'?vmButton('Restart','restart'):''}${powerButton(d)}</div>`)+
     machineSummary(page,os)+
+    (d.temporary_timer?'<section class="panel" id="machine-expiry"></section>':'')+
     `<div id="vm-overview">
     <div class="machine-panels"><section class="panel machine-card"><h2>Guest connection</h2><p>${esc(guidance)}</p>${connection.host?`<p>${esc(connection.platform==='windows'?'HTTPS WinRM':'SSH')} · ${esc(connection.host)} · port ${esc(connection.port)}</p>`:''}
     <div class="row-actions">${connectable?`<button id="machine-connect" class="${d.verified_at&&!addressChanged?'':'primary'}">${addressChanged?'Verify new address':d.verified_at?'Retest login':connection.host?'Verify login':'Connect this machine'}</button>`:''}
     ${d.status==='running'?`<button data-simple="apply" data-id="${esc(d.vmid)}" class="${d.verified_at&&!addressChanged?'primary':''}">Run script</button>`:''}
+    <button type="button" id="machine-updates">Guest updates</button>
     ${d.platform==='windows'&&d.identity?'<button id="machine-winrm">Check WinRM setup</button>':''}
     ${mgButton('Manual settings','connection',d.vmid)}</div></section>
     <section class="panel machine-card"><h2>Network</h2>${hosts?`<ul class="address-list">${hosts}</ul>`:'<p>No guest addresses reported.</p>'}<div class="row-actions"><button type="button" id="refresh-machine-network">Refresh connection</button><a class="console-link" target="_blank" rel="noopener noreferrer" href="${esc(url)}">Proxmox console ↗</a></div></section></div>
+    ${d.hardware?'<section class="panel machine-card vm-backup-bar"><div><h2>Notes</h2><p class="vm-notes">'+esc(d.hardware.description||'No notes yet.')+'</p></div>'+vmButton(d.hardware.description?'Edit notes':'Add notes','settings')+'</section>':''}
     <section class="panel machine-card vm-backup-bar"><div><h2>Latest visible backup for VM ${esc(d.vmid)}</h2><p id="machine-backup">${esc(page.backup||'Checking backup storage…')}</p></div>${vmButton('Back up now','backup')}</section>
     <section class="recent-jobs"><h2>Recent jobs for VM ${esc(d.vmid)}</h2>${rows?`<ul>${rows}</ul>`:'<p>No matching jobs in the last 100 operations.</p>'}</section></div><div id="vm-section" hidden></div>`;
   selectMachineTab(page,page.section,false);
+  if(d.temporary_timer)renderMachineTimer(page,d.temporary_timer);
   if(page.remoteKind)machineRemote(page.remoteKind,{...page.target,identity:d.identity},page.server,d.name);
   if($('#machine-winrm'))$('#machine-winrm').onclick=()=>openWinRMSetup(page);
   if($('#machine-connect'))$('#machine-connect').onclick=()=>connectMachine(page);
+  $('#machine-updates').onclick=()=>openGuestUpdates(d);
   $('#refresh-machine-network').onclick=()=>openMachine(page.target,false,{refreshConnection:true});
 }
 

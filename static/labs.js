@@ -472,6 +472,7 @@ function confirmLab(pack, options, bindings, review, link) {
 
 function renderLabsWorkspace() {
   let workspace = $('#labs-workspace');
+  const section = {'#labs/blueprints':'blueprints','#labs/runs':'runs'}[location.hash] || 'packs';
   if (!workspace) {
     $('#content').innerHTML = '<div id="labs-workspace"><div class="lab-page-head">' +
       workspaceHeading('Labs','Set up machines together and choose which scripts run first.') +
@@ -479,16 +480,21 @@ function renderLabsWorkspace() {
       '<button class="primary" id="lab-create"><span class="bi bi-plus-lg" aria-hidden="true"></span> Create lab</button></div></div>' +
       domainLabStarter() +
       '<nav class="lab-page-tabs" aria-label="Lab views"><button type="button" data-lab-list="packs"><span class="bi bi-box-seam" aria-hidden="true"></span> Saved packs</button>' +
+      '<button type="button" data-lab-list="blueprints"><span class="bi bi-grid" aria-hidden="true"></span> Blueprints</button>' +
       '<button type="button" data-lab-list="runs"><span class="bi bi-clock-history" aria-hidden="true"></span> Deployments</button></nav><section class="lab-library"></section></div>';
     workspace = $('#labs-workspace');
     $('#lab-create').onclick = () => openLabDesigner();
     $('#lab-import').onclick = importLab;
     workspace.querySelector('.lab-page-tabs').onclick = event => {
       const button = event.target.closest('[data-lab-list]');
-      if (button) showLabLibrary(workspace,button.dataset.labList);
+      if (!button || workspace.dataset.selected === button.dataset.labList) return;
+      const kind = button.dataset.labList;
+      history.pushState({},'','#labs' + (kind === 'packs' ? '' : '/' + kind));
+      showLabLibrary(workspace,kind);
     };
-    showLabLibrary(workspace,'packs');
-  } else loadLabList(workspace.dataset.selected);
+  }
+  if (section !== workspace.dataset.selected) showLabLibrary(workspace,section);
+  else if (section !== 'blueprints') loadLabList(section);
   return true;
 }
 
@@ -499,6 +505,8 @@ function showLabLibrary(workspace,kind) {
     if (tab.dataset.labList === kind) tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current');
   }
   const packs = kind === 'packs', library = workspace.querySelector('.lab-library');
+  library.classList.toggle('blueprint-library',kind === 'blueprints');
+  if (kind === 'blueprints') return showBlueprints(library);
   library.setAttribute('aria-label',packs ? 'Saved lab packs' : 'Lab deployments');
   library.innerHTML = '<div class="lab-list-toolbar"><label class="lab-search"><span>Search ' + (packs ? 'packs' : 'deployments') +
     '</span><input type="search" placeholder="Search by name"></label>' +
@@ -550,7 +558,7 @@ function drawLabList(area,kind) {
     const mark = filtered ? '<span aria-hidden="true" class="lab-empty-mark bi bi-search"></span>' :
       workspaceArtwork('empty-' + kind,'lab-illustration');
     area.innerHTML = '<div class="lab-list-empty">' + mark + '<h2>' + heading + '</h2><p>' + detail + '</p>' +
-      (filtered ? '<button type="button">Clear filters</button>' : packs ? '<a href="/api/simple/labs/example" download>Download example pack</a>' :
+      (filtered ? '<button type="button">Clear filters</button>' : packs ? '<a href="#labs/blueprints">Browse blueprints</a><a href="/api/simple/labs/example" download>Download example pack</a>' :
         '<button type="button">Browse saved packs</button>') + '</div>';
     if (filtered) area.querySelector('button').onclick = () => {
       library.querySelector('input').value = '';
@@ -564,7 +572,7 @@ function drawLabList(area,kind) {
   area.innerHTML = '<table class="lab-records"><thead><tr><th scope="col">' + (packs ? 'Lab pack' : 'Deployment') +
     '</th><th scope="col">' + (packs ? 'Machines' : 'Status') + '</th><th scope="col">' + (packs ? 'Saved' : 'Started') +
     '</th><th scope="col">Actions</th></tr></thead><tbody>' + rows.map((r,i) =>
-      '<tr data-record="' + i + '"><th scope="row">' + esc(r.name) + (packs?'':labTimerNotice(r)) + '</th><td>' +
+      '<tr data-record="' + i + '"><th scope="row">' + (packs?packStar(r):'') + esc(r.name) + (packs?'':labTimerNotice(r)) + '</th><td>' +
       (packs ? esc(r.machine_count) + (r.machine_count === 1 ? ' machine' : ' machines') : r.retired_at?'<span class="pill">Removed</span>':
         r.removed?.length?'<span class="pill">Partly removed</span>':'<span class="pill ' + esc(r.status) + '">' + esc(r.status) + '</span>') +
       '</td><td>' + esc(new Date(r.created * 1000).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})) +

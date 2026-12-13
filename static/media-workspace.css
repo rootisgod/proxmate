@@ -65,3 +65,8 @@
   .media-filters label:first-child {grid-column:1/-1}
   .media-file {grid-template-columns:minmax(0,1fr)}
 }
+
+.iso-evaluation { border:1px solid var(--line); padding:14px; margin:10px 0; border-radius:12px; background:var(--surface-soft); line-height:1.55 }
+.iso-evaluation p { margin:4px 0 8px; color:var(--muted) }
+.iso-evaluation a { color:var(--blue); font-weight:600 }
+.media-readiness-actions [data-get-eval] { margin-inline-start:auto }

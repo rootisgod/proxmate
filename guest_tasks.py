@@ -218,7 +218,7 @@ def known_host(binding):
         sock.close()
 
 
-def run_guest(binding, credential, tasks, log, readiness=False):
+def run_guest(binding, credential, tasks, log, readiness=False, *, capture_updates=False):
     """Suppress module output: arbitrary scripts can print credentials or encoded secrets."""
     with tempfile.TemporaryDirectory(prefix='proxmate-guest-') as tmp:
         root = Path(tmp)
@@ -245,6 +245,13 @@ def run_guest(binding, credential, tasks, log, readiness=False):
         inv = write('inventory.yml', yaml.safe_dump({'all': {'children': {'proxmate_guests': {'hosts': {'guest': hostvars}}}}}))
         if readiness:
             tasks = [{'name': 'Authenticate and check guest runtime', ('ansible.windows.win_ping' if binding['platform'] == 'windows' else 'ansible.builtin.ping'): {}}]
+        if capture_updates:
+            # Only the fixed maintenance play may request this private, bounded summary.
+            # Keep stdout/stderr suppressed, including on failed or malformed results.
+            report=root/'updates.json'
+            tasks=[*tasks,{'name':'Save private update counters','delegate_to':'localhost','become':False,
+                           'ansible.builtin.copy':{'dest':str(report),'mode':'0600',
+                                                    'content':'{{ proxmate_update_result | to_json }}'}}]
         # no_log applied to every task and the play; callback output is never published.
         tasks = [dict(t, no_log=True) for t in tasks]
         for task in tasks:
@@ -257,9 +264,13 @@ def run_guest(binding, credential, tasks, log, readiness=False):
         env = {k: v for k, v in os.environ.items() if k in ('PATH', 'HOME', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'TEMP', 'TMP', 'ANSIBLE_COLLECTIONS_PATH')}
         env.update(ANSIBLE_HOST_KEY_CHECKING='True', ANSIBLE_NOCOLOR='1', ANSIBLE_LOCAL_TEMP=str(root/'ansible-tmp'), ANSIBLE_RETRY_FILES_ENABLED='False')
         try:
+            timeout=90 if readiness else 10800 if capture_updates else 3600
             result = subprocess.run(['ansible-playbook', '-i', inv, playbook], cwd=tmp, env=env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90 if readiness else 3600)
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
         except subprocess.TimeoutExpired: raise RuntimeError('Guest operation timed out; inspect the guest before retrying') from None
         if result.returncode:
             raise RuntimeError(f'Guest Ansible run failed (exit {result.returncode}). Check credentials, connectivity, privileges and module requirements. Script output is withheld to protect secrets.')
+        if capture_updates:
+            with report.open('rb') as output:
+                return output.read(1024)
         log('Guest authentication/runtime ready.' if readiness else 'Guest task completed. Output withheld to protect secrets; updates may require a reboot.')

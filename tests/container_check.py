@@ -99,8 +99,11 @@ with tempfile.TemporaryDirectory() as tmp:
     generated=bootstrap.windows_script({'management_cidr':'192.0.2.0/24'})
     assert 'Invoke-ProxmateBootstrap' in generated and '__SUBNET__' not in generated
     # Syntax-check actual installed collections without running any task.
+    import update_tasks
     for platform in ('windows','linux'):
         tasks=[]
+        for install,reboot in ((False,False),(True,False),(True,True)):
+            tasks.extend(getattr(update_tasks,platform)(install,reboot))
         for item in BUILTINS:
             if item['platform']!=platform:continue
             params={k:('started' if k=='state' else 'testpackage') for k in item['parameters']}

@@ -108,7 +108,19 @@ function reviewRemaining(job,target){
 function jobFollowupActions(job,log){
   log.parentElement.querySelector('.job-followups')?.remove();
   const section=document.createElement('section');section.className='job-followups';
+  if(job.guidance){
+    const note=document.createElement('div');note.className='job-guidance';
+    const heading=document.createElement('strong');heading.textContent=job.guidance.title;
+    const text=document.createElement('p');text.textContent=job.guidance.next_step;
+    note.append(heading,text);section.append(note);
+  }
   if(job.recovery_of)section.append(buildButton('View original run',()=>openJobLog(job.recovery_of)));
+  if(job.action==='guest-updates'&&job.server_id===serverInfo?.id){
+    section.append(buildButton('Open Guest updates',()=>{
+      $('#editor').close();
+      navigateWorkspace('updates');
+    }));
+  }
   if(job.reusable_build&&job.server_id===serverInfo?.id){
     const actions=document.createElement('div');actions.className='row-actions';
     actions.append(buildButton('Create another like this',()=>repeatGuidedBuild(job.reusable_build,{job_id:job.id})),
@@ -128,4 +140,33 @@ function jobFollowupActions(job,log){
     }
   }
   if(section.childElementCount)log.before(section);
+}
+
+async function similarMachine(page,button){
+  const vm=page.data;
+  const source=await api('simple/machine/build-source',{...page.target,identity:vm.identity});
+  if(!currentMachine(page)||!button.isConnected||$('#manage-dialog').open)return;
+  const s=source.sizing, original=source.original;
+  const sizes=[s.cores?s.cores+' vCPU':'',s.memory?s.memory/1024+' GiB RAM':'',s.disk?s.disk+' GiB disk':''].filter(Boolean);
+  const os=vm.platform==='windows'?'windows':Object.keys(linuxNames).find(key=>vm.os?.toLowerCase().includes(key))||'';
+  const choices=[['','Choose an operating system'],['windows','Windows Server'],...Object.entries(linuxNames)];
+  const body=(original?mgSelect('basis','Start from',[['sizes','Current CPU, memory and system disk size'],['original','Original guided build and software']]):'')+
+    '<section id="similar-sizing"><p>'+esc(sizes.join(' · ')||'No supported sizes reported.')+'</p>'+
+    mgSelect('os','Operating system',choices,os)+
+    '<p>Missing sizes use guided defaults. Memory rounds up to a whole GiB. Installer minimums apply. Check hardware and placement in the wizard.</p></section>'+
+    (original?'<p hidden id="similar-original">Reuse the original installer, settings and software from '+esc(original.edition)+'. Check the steps and choose a guest login at review.</p>':'')+
+    '<p>The new VM gets a fresh installation. Disk contents, active sessions and saved VM connections stay with the original.</p>';
+  mgDialog('Create a VM like '+machineName(vm),body,async values=>{
+    if(!currentMachine(page))throw Error('The selected VM changed. Reopen it from Inventory.');
+    const repeat=original&&values.basis==='original';
+    if(!repeat&&!values.os)throw Error('Choose an operating system.');
+    if(repeat)return repeatGuidedBuild(original,{job_id:source.job_id});
+    $('#manage-dialog').close();
+    return openSimple(values.os,'vm','',null,null,s);
+  },'Continue');
+  if(original)$('#manage-fields [name=basis]').onchange=e=>{
+    const repeat=e.target.value==='original';
+    $('#similar-sizing').hidden=repeat;
+    $('#similar-original').hidden=!repeat;
+  };
 }

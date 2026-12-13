@@ -1,6 +1,6 @@
 // Reports are point-in-time reads. Polling Activity must not start fresh guest checks.
 const reportLevels={urgent:'Attention',review:'Review',unknown:'Incomplete',info:'For information'};
-const reportCategories={access:'Guest access',network:'Network',backups:'Backups',snapshots:'Snapshots',storage:'Storage',labs:'Labs',jobs:'Activity'};
+const reportCategories={machines:'Temporary VMs',access:'Guest access',network:'Network',backups:'Backups',snapshots:'Snapshots',storage:'Storage',labs:'Labs',jobs:'Activity'};
 const reportTime=stamp=>new Date(stamp*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
 
 function reportEmpty(title,filtered){
@@ -55,7 +55,8 @@ function storageMeter(store){
 }
 
 function showHealth(area,report){
-  let level='';
+  let level='',showMaintenance=false;
+  const quiet=item=>item.vmid&&['review','info'].includes(item.level)&&maintenanceUntil(item);
   const cards=Object.entries(reportLevels).map(([key,label])=>
     '<button type="button" data-level="'+key+'" class="is-'+key+'" aria-pressed="false"><strong>'+report.counts[key]+'</strong><span>'+label+'</span></button>').join('');
   const categories=Object.entries(reportCategories).filter(([key])=>report.findings.some(item=>item.category===key));
@@ -81,22 +82,26 @@ function showHealth(area,report){
   function draw(){
     const category=reportFilter(area,'category'),q=reportFilter(area,'search').toLowerCase();
     const filtered=!!(category||q||level);
-    const items=report.findings.filter(item=>(!level||level===item.level)&&(!category||category===item.category)&&
+    const matches=report.findings.filter(item=>(!level||level===item.level)&&(!category||category===item.category)&&
       (!q||[item.title,item.detail,item.name,item.node,item.vmid,reportCategories[item.category]].join(' ').toLowerCase().includes(q)));
+    const muted=matches.filter(quiet).length;
+    const items=showMaintenance?matches:matches.filter(item=>!quiet(item));
     const sections=new Map();
     for(const item of items){
       if(!sections.has(item.category))sections.set(item.category,[]);
       sections.get(item.category).push(item);
     }
     area.querySelector('.report-result-count').innerHTML=items.length+' of '+report.findings.length+' findings across '+report.machines.length+' VMs'+
+      (muted?'<button type="button" data-health-quiet>'+(showMaintenance?'Hide ':'Show ')+muted+' in maintenance</button>':'')+
       (filtered?'<button type="button" data-report-clear>Clear filters</button>':'');
     area.querySelector('.health-results').innerHTML=[...sections.entries()].map(([key,rows])=>{
       const html=list=>'<ul>'+list.map(item=>findingRow(item,report)).join('')+'</ul>';
       return '<section class="health-group"><h2>'+reportCategories[key]+' <small>'+rows.length+'</small></h2>'+html(rows.slice(0,4))+
         (rows.length>4?'<details><summary>Show '+(rows.length-4)+' more</summary>'+html(rows.slice(4))+'</details>':'')+'</section>';
-    }).join('')||reportEmpty(filtered?'No matching findings':'No issues found in the available data',false);
+    }).join('')||reportEmpty(muted?'Routine findings hidden during maintenance':filtered?'No matching findings':'No issues found in the available data',false);
   }
   area.addEventListener('click',event=>{
+    if(event.target.closest('[data-health-quiet]')){showMaintenance=!showMaintenance;draw();return}
     const link=event.target.closest('[data-coverage]');
     if(link)openBackupReport(report.coverage,link.dataset.coverage);
   });
@@ -107,6 +112,17 @@ function showHealth(area,report){
     draw();
   });
   bindReportFilters(area,draw,reset);
+  // Redisplay expiring preferences against this report without repeating guest checks.
+  area.refreshMaintenance=()=>{
+    if(!area.isConnected)return;
+    draw();
+    recordExpiry();
+  };
+  function recordExpiry(){
+    const times=report.findings.map(quiet).filter(Boolean);
+    area.nextMaintenanceEnd=times.length?Math.min(...times):Infinity;
+  }
+  recordExpiry();
 }
 
 function renderLabInsights(mode){

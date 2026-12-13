@@ -3,6 +3,8 @@ const guidedFieldHelp = {
   purpose: 'A working VM is ready to use after setup. A reusable template shuts down after setup so you can create new VMs from it.',
   name: 'Sets the VM name in Proxmox and the hostname inside the guest. Use up to 12 letters, numbers or hyphens.',
   count: 'Creates this many VMs with the same settings. Proxmate adds numbered suffixes such as -01 and -02.',
+  lifetime: 'Set a one-time action for a single new VM. The clock starts after setup, including any scripts, succeeds.',
+  expiry: 'Shutdown retains your VM. Deletion removes the VM and its disks permanently. Both use a graceful shutdown and never force power off.',
   password: 'Sets the Windows Administrator password. Proxmate uses it to verify the guest and run your selected software.',
   username: 'The Linux account you sign in to over SSH. Proxmate also uses this account with its own automation key.',
   github_username: 'Imports public SSH keys from this GitHub account. Check the fingerprints in the build review to confirm who can sign in.',

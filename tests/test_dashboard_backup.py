@@ -43,6 +43,8 @@ def test_full_recovery_on_new_keys_with_disabled_automation(service,tmp_path,mon
     app, source = service
     h = {'Authorization':'Bearer '+app.API_TOKEN}
     cred = store_credential(app)
+    app.manager.put('guest-updates',dict(id='pve:201',server_id=app.server.current()['id'],identity='original',
+                                        status='succeeded',available=3,job_id='check',checked_at=123456))
     old_key, old_token, source_id = app.app.secret_key, app.API_TOKEN, app.server.current()['id']
     # Real nested archive structure created when switching server connections.
     encoded = app.encode_payload(dict(id='old', name='Former group'))
@@ -52,6 +54,9 @@ def test_full_recovery_on_new_keys_with_disabled_automation(service,tmp_path,mon
         con.execute('INSERT INTO build_credential_defaults VALUES (?,?)', ('windows',cred['id']))
         con.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?)', ('pending','start','queued',1,1,app.encode_payload({'action':'start','vmid':101}),'Queued'))
         con.execute('INSERT INTO plans VALUES (?,?,?)',('approved',1,app.encode_payload({'operation':'tasks'})))
+        app.maintenance_timers.arm(app.manager,con,scope='temporary/pve/201/owned',label='Delete scratch',
+            due=1900000000,ident='scratch',payload=dict(action='temporary-vm',operation='delete',
+            vmid=201,node='pve',name='scratch',machine='owned',build_id='original'))
         for kind in ('schedules','backup-policies','maintenance-timers'):
             con.execute('INSERT INTO records VALUES (?,?,?)',(kind,'automation',app.encode_payload(dict(id='automation',enabled=True,next_run=9999999999))))
     upload = export(source,h,'full')
@@ -68,10 +73,13 @@ def test_full_recovery_on_new_keys_with_disabled_automation(service,tmp_path,mon
     assert result.status_code==200,result.json
     assert app.server.read()['id']==source_id and not app.server.read()['connected']
     assert app.manager.get('credentials',cred['id'])['password']=='Guest-test-restore-2991'
+    assert app.manager.get('guest-updates','pve:201')['available']==3
     assert not app.manager.find('credentials',other['id'])
     assert not app.manager.get('schedules','automation')['enabled'] and not app.manager.get('backup-policies','automation')['enabled']
     assert not app.manager.get('maintenance-timers','automation')['enabled']
     assert 'restore' in app.manager.get('maintenance-timers','automation')['outcome']
+    timer=app.manager.get('maintenance-timers','scratch')
+    assert not timer['enabled'] and 'restore' in timer['outcome'] and timer['payload']['machine']=='owned'
     with app.db() as con:
         assert con.execute('SELECT credential_id FROM build_credential_defaults').fetchone()[0]==cred['id']
         assert con.execute('SELECT status FROM jobs').fetchone()[0]=='interrupted'
@@ -96,6 +104,7 @@ def test_portable_selective_merge_two_servers(simple_lab,tmp_path,monkeypatch):
     saved=source.post('/api/simple/recipes',headers=h,json=dict(plan_id=plan['id'],name='Reusable DC'))
     assert saved.status_code==201,saved.json
     app.manager.put('guided-recipes',dict(id='legacy',name='Old build'))
+    app.manager.put('guest-updates',dict(id='pve:201',server_id=source_id,available=3))
     upload=export(source,h,'portable')
     document,_ = dashboard_backup.open_archive(upload)
     plain=json.dumps(document)
@@ -110,6 +119,7 @@ def test_portable_selective_merge_two_servers(simple_lab,tmp_path,monkeypatch):
     result=target.post(PREFIX+'restore',headers=headers,json=args)
     assert result.status_code==200 and result.json['imported']==2
     assert not app.manager.all('credentials') and app.server.read()==dest
+    assert not app.manager.all('guest-updates')
     packs=target.get('/api/simple/labs/packs',headers=headers).json
     assert [r['name'] for r in packs]==['Reusable DC'] and packs[0]['server_id']==dest['id']
     assert app.manager.all('tasks')[0]['body']=='date -u'

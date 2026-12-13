@@ -13,6 +13,7 @@ import yaml
 
 import diagnostics
 import guest_tasks
+import lab_blueprints
 import lab_domain
 import lab_pack
 import management
@@ -339,6 +340,10 @@ def register(app, manager):
         frozen = saved_source(manager, ident)
         originals = lab_pack.portable_steps(frozen['machine'], frozen['metadata'], frozen['files'])
         return jsonify(dict(frozen['machine'], tasks=editable_steps(originals), base_recipe_id=ident))
+
+    @app.get('/api/simple/labs/blueprints')
+    def lab_starters():
+        return jsonify(lab_blueprints.catalog())
 
     @app.get('/api/simple/labs/packs')
     def lab_packs():

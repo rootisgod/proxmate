@@ -501,6 +501,14 @@ class Manager:
             con.execute('BEGIN IMMEDIATE')
             return self.queue_operation(con,plan,job_id,server_id)
 
+    def login_unchanged(self, con, key, connection_revision, credential_id, credential_revision):
+        """Check both revisions inside the transaction claiming reviewed guest work."""
+        for kind,ident,revision in [('connections',key,connection_revision),('credentials',credential_id,credential_revision)]:
+            row=con.execute('SELECT value FROM records WHERE kind=? AND id=?',(kind,ident)).fetchone()
+            if not row or self.decode(row['value'])['updated']!=revision:
+                return False
+        return True
+
     def queue_operation(self, con, plan, job_id, server_id, *, lab_run_id=None):
         if plan.get('operation') not in OPS: raise ValueError('Choose a management operation plan')
         if plan.get('vm_action'):
@@ -517,11 +525,8 @@ class Manager:
                 raise ValueError('Confirm this existing target through its reviewed lab.')
             for target in plan['targets']:
                 binding=target['connection']
-                for kind,ident,revision in [('connections',binding['id'],binding['updated']),
-                                            ('credentials',binding['credential_id'],target['credential_revision'])]:
-                    row=con.execute('SELECT value FROM records WHERE kind=? AND id=?',(kind,ident)).fetchone()
-                    if not row or self.decode(row['value'])['updated']!=revision:
-                        raise ValueError('The guest login or connection changed after review. Review the lab again.')
+                if not self.login_unchanged(con,binding['id'],binding['updated'],binding['credential_id'],target['credential_revision']):
+                    raise ValueError('The guest login or connection changed after review. Review the lab again.')
         inserted=con.execute('INSERT OR IGNORE INTO jobs VALUES (?,?,?,?,?,?,?)', (job_id,'manage','queued',time.time(),time.time(),self.encode(payload),'Queued reviewed '+plan['operation']+' operation.'))
         if inserted.rowcount and plan['operation']=='tasks':
             if plan.get('recovery'): self.progress.claim(con,job_id,plan,server_id)

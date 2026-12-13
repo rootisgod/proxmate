@@ -76,6 +76,7 @@ async function refresh(){
       resetMachineFilters();scriptSelection=null;if(view==="machine")view="machines";state=null;mg=null;lcData=null;lcLoaded=0;mgPlan=null;
       document.querySelectorAll('dialog[open]').forEach(d=>{if(d.id!=='login')d.close()});$('#content').innerHTML='';
     }
+    if(!serverInfo&&!location.hash&&selected.connected&&localWorkspace.read(selected.id,'preferences').startHome===true)view='home';
     serverInfo=selected;
     // Job history lives on the dashboard and remains available if the hypervisor is offline.
     const inventory=selected.connected?readInventory().catch(error=>({error})):Promise.resolve(null);
@@ -177,11 +178,12 @@ function clusterOverview(guests,templates){
 }
 function workspaceRoute(){
   const name=location.hash.slice(1);
+  if(name==='labs/blueprints'||name==='labs/runs')return 'labs';
   return Array.from(document.querySelectorAll('#workspace-nav [data-view]')).some(b=>b.dataset.view===name)?name:null;
 }
 
 function workspaceLocation(active=view){
-  const current=active==='machine'||active==='home'?'machines':active;
+  const current=active==='machine'?'machines':active;
   const links=document.querySelectorAll('#workspace-nav [data-view]');
   for(const link of links){
     const selected=link.dataset.view===current;
@@ -416,6 +418,9 @@ async function pollDashboard(){
     const selected=await api('server');
     if(revision!==refreshVersion)return;
     if(selected.id!==serverInfo?.id||selected.connected!==serverInfo?.connected){await refresh();return}
+    const health=$('#lab-report.health');
+    updateCountdowns();
+    if(health?.nextMaintenanceEnd<=Date.now())health.refreshMaintenance();
     const labRun=$('#lab-run');
     if(labRun&&['queued','running','waiting'].includes(labRun.dataset.status))await updateLabRun(labRun);
     if(revision!==refreshVersion)return;
@@ -440,19 +445,20 @@ async function pollDashboard(){
       if(revision!==refreshVersion)return;
       state=inventory;
       lastInventoryRead=Date.now();
-    }else if(view==='machines'&&!$('dialog[open]')&&Date.now()-lastInventoryRead>=60000){
+    }else if(['machines','home'].includes(view)&&!$('dialog[open]')&&Date.now()-lastInventoryRead>=60000){
       lastInventoryRead=Date.now();
       const resources=await api('simple/resources');
       if(revision!==refreshVersion)return;
       state.resources=resources;
       if(view==='machines'&&!$('dialog[open]'))updateMachineInventory();
+      if(view==='home'&&!$('dialog[open]'))renderHome();
     }
     if(view==='schedules'&&mg)mg.schedules=await api('manage/schedules');
     if(changed&&view==='machines'&&$('#machine-rows')){updateMachineInventory();renderRecentJobs()}
     else if(view!=='jobs'&&!$('#editor').open&&(changed||view==='schedules'))render();
   }catch(error){
     if(revision===refreshVersion&&view==='jobs')showActivityWarning(error.message);
-    if(revision===refreshVersion&&view==='machines')notice('Refresh failed. Showing the last available inventory.');
+    if(revision===refreshVersion&&['machines','home'].includes(view))notice('Refresh failed. Showing the last available inventory.');
   }finally{polling=false}
 }
 setInterval(pollDashboard,4000);

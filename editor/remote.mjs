@@ -40,6 +40,8 @@ async function prepare() {
       !['rdp','ssh'].includes(kind) || info.platform !== (kind === 'rdp' ? 'windows' : 'linux'))
     throw Error('The selected VM has changed or stopped. Reopen it from Inventory.');
   const name = info.name || 'VM ' + info.vmid;
+  $('#diagnose').href = '/#machine/' + [params.get('server'),target.node,target.vmid].map(encodeURIComponent).join('/') + '/troubleshoot';
+  $('#diagnose').hidden = false;
   document.title = name + ' · Proxmate';
   $('#name').textContent = name;
   $('#state').textContent = kind.toUpperCase() + ' · ' + info.node + ' · VM ' + info.vmid;
@@ -166,6 +168,7 @@ function start({channel, host, port}) {
   display.onresize = fit;
   client.onstatechange = state => {
     if (state === Guacamole.Client.State.CONNECTED) {
+      localWorkspace.connected(params.get('server'), {node:target.node,vmid:target.vmid,name:$('#name').textContent},kind);
       $('#state').textContent = kind.toUpperCase() + ' · Connected';
       screen.focus();
       fit();

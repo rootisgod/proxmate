@@ -24,11 +24,43 @@ CATALOG = {
 
 MAX_ISO = 16 * 1024**3
 RESERVE = 512 * 1024**2
+SERVER_EVAL = 'windows-server-2025-eval'
+EVALUATION_PAGE = 'https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025'
+EVALUATION_LINK = 'https://aka.ms/WinServ2025iso-enus'
+EVALUATION_HOST = 'software-static.download.prss.microsoft.com'
+EVALUATION_PATH = re.compile(r'/dbazure/[a-zA-Z0-9-]{36}/(26100\.\d+\.\d{6}-\d{4})\.[a-zA-Z0-9_.-]+_SERVER_EVAL_x64FRE_en-us\.iso')
 
 
 def choices():
     return [dict(id=k,label=label,origin=urlsplit(url).hostname,published_sha256=k!='virtio')
-            for k,(label,url,_) in CATALOG.items()]
+            for k,(label,url,_) in CATALOG.items()] + [
+        dict(id=SERVER_EVAL,label='Windows Server 2025 Evaluation · English (US)',origin='Microsoft',
+             published_sha256=False,evaluation_page=EVALUATION_PAGE)]
+
+
+def evaluation_image(url):
+    parts = urlsplit(url)
+    if parts.scheme=='https' and parts.netloc==EVALUATION_HOST and not parts.query and not parts.fragment:
+        return EVALUATION_PATH.fullmatch(parts.path)
+
+
+def resolve_evaluation(expected):
+    # The public Evaluation Center alias leads straight to a versioned ISO.
+    # Review headers only. Pin that exact image for the approved download.
+    try:
+        with requests.head(EVALUATION_LINK,allow_redirects=False,timeout=(8,15)) as alias:
+            url = alias.headers.get('Location','')
+            match = evaluation_image(url)
+            if not alias.is_redirect or not match:
+                raise ValueError('Microsoft changed its installer link. Download from the Evaluation Center and upload the ISO.')
+        with requests.head(url,allow_redirects=False,timeout=(8,15)) as image:
+            size = int(image.headers.get('Content-Length') or 0)
+            if image.status_code!=200 or not 32774<=size<=MAX_ISO:
+                raise ValueError('Could not verify the evaluation ISO size. Try the Microsoft download page.')
+    except requests.RequestException:
+        raise ValueError('Could not reach Microsoft. Retry later or upload your own ISO.') from None
+    return dict(source=SERVER_EVAL,filename='Windows-Server-2025-Evaluation-en-US-'+match[1]+'.iso',
+                url=url,size=size,sha256=expected,published_sha256=False,evaluation_page=EVALUATION_PAGE)
 
 
 def checked_hash(value):
@@ -43,7 +75,7 @@ def checked_hash(value):
 def official(url):
     original = urlsplit(url)
     host = original.netloc
-    if host not in {urlsplit(row[1]).netloc for row in CATALOG.values()}:
+    if host not in {urlsplit(row[1]).netloc for row in CATALOG.values()} and not evaluation_image(url):
         raise ValueError('Unrecognized installer publisher.')
     try:
         for _ in range(4):
@@ -56,6 +88,8 @@ def official(url):
             with requests.get(url,stream=True,allow_redirects=False,timeout=(8,45),
                               headers={'Accept-Encoding':'identity'}) as response:
                 if response.is_redirect:
+                    if host==EVALUATION_HOST:
+                        raise ValueError('The reviewed Microsoft image moved. Review a new download.')
                     url = urljoin(url,response.headers['Location'])
                     # The stable Fedora alias may emit an HTTP archive Location.
                     # Always request the archive on the original host over TLS.
@@ -102,6 +136,8 @@ def parse(source, content):
 
 
 def resolve(source, expected=None):
+    if source==SERVER_EVAL:
+        return resolve_evaluation(expected)
     if not isinstance(source,str) or source not in CATALOG:
         raise ValueError('Choose a supported installer or VirtIO release.')
     with official(CATALOG[source][1]) as (response,base):
@@ -151,7 +187,7 @@ def fetch(plan, destination, log):
                     log(f'Downloaded {total//1024**2} MiB'+(f' of {size//1024**2} MiB.' if size else '.'))
                 stream.write(chunk)
                 digest.update(chunk)
-    if size and size!=total:
+    if (size and size!=total) or (plan.get('size') and total!=plan['size']):
         raise ValueError('Incomplete download. No media was published.')
     check_image(destination)
     actual = digest.hexdigest()

@@ -175,6 +175,7 @@ document.addEventListener('click',async event=>{
   const action=button.dataset.vmAction,key=button.dataset.key;
   try{
     if(action==='backup')return openInventoryBackup([page.data]);
+    if(action==='similar')return await withBusyButton(button,()=>similarMachine(page,button));
     if(action==='checkpoint-lab'){
       const run=await withBusyButton(button,()=>api('simple/labs/runs/'+encodeURIComponent(key)));
       if(!run||!currentMachine(page)||!button.isConnected)return;

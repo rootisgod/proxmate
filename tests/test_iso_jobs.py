@@ -312,3 +312,45 @@ def test_chunk_limit_identity_and_explicit_hash(iso_lab):
     assert plan['supplied_sha256']
     assert d.post('uploads/'+ident+'/cancel').status_code==200
     assert d.confirm(plan).status_code==400 and not d.app.run_next_job()
+
+EVAL_URL = ('https://software-static.download.prss.microsoft.com/dbazure/998969d5-f34g-4e03-ac9d-1f9786c66749/'
+            '26100.32230.260111-0550.lt_release_svc_refresh_SERVER_EVAL_x64FRE_en-us.iso')
+
+
+@pytest.mark.parametrize('scenario',['normal','moved','size','hash'])
+def test_windows_evaluation_requires_explicit_registration_before_copy(iso_lab,monkeypatch,scenario):
+    d=iso_lab
+    calls=[]
+    def head(url,**kwargs):
+        assert not kwargs['allow_redirects']
+        if url==iso_downloads.EVALUATION_LINK:
+            return Response(b'',EVAL_URL)
+        assert url==EVAL_URL
+        return Response(IMAGE)
+    def get(url,**kwargs):
+        assert url==EVAL_URL and not kwargs['allow_redirects']
+        calls.append(url)
+        return Response(IMAGE+(b'!' if scenario=='size' else b''),'https://example.org' if scenario=='moved' else None)
+    monkeypatch.setattr(iso_downloads.requests,'head',head)
+    monkeypatch.setattr(iso_downloads.requests,'get',get)
+    option=next(row for row in iso_downloads.choices() if row.get('evaluation_page'))
+    plan=d.review('download',source=option['id'],storage='local',sha256='0'*64 if scenario=='hash' else SHA).json
+    assert plan['evaluation_page']==option['evaluation_page'] and plan['size']==len(IMAGE)
+    assert plan['filename'].startswith('Windows-Server-2025-Evaluation') and not plan['published_sha256']
+    assert d.confirm(plan).status_code==400 and d.confirm(plan,evaluation_confirmed='true').status_code==400
+    assert not calls and not d.app.run_next_job()
+    job=d.run(plan,evaluation_confirmed=True)
+    assert (job['status']=='succeeded')==(scenario=='normal')
+    assert calls==[EVAL_URL] and bool(d.pve.sent)==(scenario=='normal')
+
+
+@pytest.mark.parametrize('link',[
+    EVAL_URL.replace('https:','http:'), EVAL_URL.replace('microsoft.com','microsoft.com.fake.invalid'),
+    EVAL_URL.replace('26100','20348'), EVAL_URL+'?sig=signed', EVAL_URL.replace('SERVER_EVAL','SERVER_PROD')])
+def test_windows_evaluation_pins_microsoft_publisher_and_server_build(iso_lab,monkeypatch,link):
+    def head(url,**kwargs):
+        assert url==iso_downloads.EVALUATION_LINK
+        return Response(b'',link)
+    monkeypatch.setattr(iso_downloads.requests,'head',head)
+    assert iso_lab.review('download',source=iso_downloads.SERVER_EVAL,storage='local').status_code==400
+    assert not iso_lab.app.run_next_job()

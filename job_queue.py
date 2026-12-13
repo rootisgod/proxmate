@@ -36,12 +36,12 @@ def job_config(payload):
 def target_ids(payload):
     # Only the fields used by this executor establish its scope.
     action=payload['action']
-    if action in ('manage','lab-power','lab-maintenance'):
+    if action in ('manage','lab-power','lab-maintenance','guest-updates'):
         values=[t['vmid'] for t in payload['plan']['targets']]
     elif action=='lifecycle':
         plan=payload['plan']
         values=[job_config(payload).get('vmid'),plan.get('vmid'),plan.get('source'),plan.get('source_vmid')]
-    elif action in ('winrm-setup','simple','provision','start','backup','clone','convert-template','finish-setup','installer','linux-template'):
+    elif action in ('temporary-vm','winrm-setup','simple','provision','start','backup','clone','convert-template','finish-setup','installer','linux-template'):
         values=[job_config(payload).get('vmid')]
         if action=='clone': values.append(payload.get('source'))
         if action=='simple': values.append(job_config(payload).get('template',{}).get('source'))

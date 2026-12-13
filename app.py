@@ -240,6 +240,9 @@ def job_view(row, detail_db=None):
     if 'has_answer' in result: result['has_answer']=bool(result['has_answer'])
     payload = decode_payload(result.pop('payload'))
     if detail_db is not None:
+        advice = troubleshooting.job_guidance(result['status'], result.get('log'))
+        if advice:
+            result['guidance'] = advice
         from guided_recipes import from_job, description
         selected=server.read()
         if selected.get('connected'):
@@ -422,6 +425,8 @@ def run_next_job():
         if wait:
             if not resume_guest(row,wait,payload,log): return True
         elif payload['action']=='winrm-setup': winrm_setup.execute(manager,payload,log)
+        elif payload['action']=='temporary-vm': temporary_vms.execute(manager,payload,log)
+        elif payload['action']=='guest-updates': guest_updates.execute(manager,payload['plan'],row['id'],log)
         elif payload['action']=='iso-job': iso_jobs.execute(manager,iso_uploads,payload['plan'],row['id'],log)
         elif payload['action']=='lab-power':
             lab_power.execute(manager, labs.deployment(payload['lab_run_id']), payload['plan'], log)
@@ -437,7 +442,17 @@ def run_next_job():
         else:
             result=execute(payload,log)
             if payload['action']=='provision': lifecycle.after_provision(payload,result,row['id'],log)
+        timer=None
+        if payload['action']=='simple' and payload['plan'].get('temporary'):
+            timer=temporary_vms.prepare(manager,row['id'],payload)
         status='succeeded'
+        with db() as con:
+            if timer:
+                con.execute('BEGIN IMMEDIATE')
+                maintenance_timers.arm(manager,con,**timer)
+                con.execute('UPDATE jobs SET log=log || ? WHERE id=?',
+                            ('\n'+timer['label']+' scheduled. Extend or keep this VM in Schedules.',row['id']))
+            job_queue.finish(con,row['id'],status,time.time())
     except WaitForGuest as paused:
         if paused.checkpoint['credential_revision']==revision:
             with db() as con: job_queue.park(con,row['id'],paused.checkpoint)
@@ -452,8 +467,9 @@ def run_next_job():
     finally:
         answer_recorder.reset(recording)
         diagnostics.job.reset(job_token)
-    with db() as con:
-        job_queue.finish(con,row['id'],status,time.time())
+    if status=='failed':
+        with db() as con:
+            job_queue.finish(con,row['id'],status,time.time())
     diagnostics.event('job.finished',job_id=row['id'],status=status,total_ms=round((time.time()-row['created'])*1000),
                       step_ms=round((time.monotonic()-started)*1000))
     return True
@@ -535,7 +551,10 @@ from media_library import register as register_media_library
 register_lab_exchange(app,manager)
 labs = register_lab_runs(app,manager,simple)
 import maintenance_timers
+import temporary_vms
 maintenance_timers.register(app,manager)
+import guest_updates
+guest_updates.register(app,manager)
 register_lab_sources(app,manager,lifecycle)
 register_media_library(app)
 import iso_staging
@@ -551,18 +570,21 @@ dashboard_backup.register(app, manager, server, admin_password)
 from machine import register as register_machine
 import remote_tunnel
 import remote_guest
+import troubleshooting
 import vm_console
 resolve_remote = register_machine(app,manager,lifecycle)
+troubleshooting.register(app,manager,lifecycle,resolve_remote)
 browser_sessions = remote_tunnel.register(app, server, remote_guest.resolver(manager, resolve_remote),
                                           vm_console.Console(manager, labs))
 winrm_setup.register(app,manager,lifecycle)
 
 # A pin keeps the selected server stable during slow I/O without holding up worker claims.
 PINNED_REQUESTS = {
+    'troubleshoot_machine', 'guest_update_inventory', 'guest_update_plan',
     'state', 'resources', 'build_console', 'machine_details', 'machine_connect', 'machine_backup', 'backup_inventory',
     'machine_remote_access', 'machine_metrics', 'machine_options', 'discover_drive_letters', 'winrm_review', 'editions', 'options',
     'guest_recovery_plan', 'lab_plan', 'lab_inspect', 'lab_power_plan', 'lab_import', 'lab_export', 'lab_create_pack',
-    'lab_machine_source', 'media_inventory', 'media_verify',
+    'lab_machine_source', 'similar_machine_source', 'media_inventory', 'media_verify',
     'iso_usage','iso_plan','iso_chunk','lab_maintenance_plan','lab_insights','snapshots',
 }
 

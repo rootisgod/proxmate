@@ -36,6 +36,7 @@
       </ul></div>
       <div><h2>Run scripts</h2><ul>
         <li><a href="#run-ansible">Ansible on existing VMs</a></li>
+        <li><a href="#guest-updates">Check and install guest updates</a></li>
         <li><a href="#save-script">Scripts with reusable inputs</a></li>
       </ul></div>
       <div><h2>Recreate labs</h2><ul>
@@ -46,6 +47,7 @@
         <li><a href="#domain-lab">Domain controller and member</a></li>
       </ul></div>
       <div><h2>Maintain machines</h2><ul>
+        <li><a href="#home-shortcuts">Home, favourites and shortcuts</a></li>
         <li><a href="#vm-console">Watch an installation</a></li>
         <li><a href="#browser-session">RDP and SSH in a tab</a></li>
         <li><a href="#machine-controls">Edit a VM or troubleshoot performance</a></li>
@@ -72,6 +74,8 @@
             <li>In <strong>Software &amp; scripts → Packages</strong>, tick <strong>Set up Chocolatey</strong>. Enter <code>7zip, git</code> in <strong>Packages to install</strong>. Use <strong>Browse Chocolatey packages</strong> to look up other package IDs.</li>
             <li>Choose <strong>Review build</strong>. Check the edition, destination and package list, confirm the build and choose <strong>Create 1 machine</strong>. You can leave the wizard and follow the job in <a href="/#jobs">Activity</a>.</li>
           </ol>
+          <p><strong>Only need a VM for the afternoon?</strong> Set <strong>Quantity</strong> to 1, then <strong>Keep this VM → 4 hours</strong>. Choose <strong>Shut down and keep disks</strong> and approve the timer at review. It starts after setup and scripts succeed. <strong>Shut down and delete VM</strong> permanently removes the guest and its disks and requires typing its name. Timers are left out of saved builds.</p>
+          <p>Before the action queues, choose <strong>Extend</strong> or <strong>Keep VM</strong> on the machine, under <a href="/#home">Home → Coming up</a> or in <a href="/#schedules">Schedules → One-time actions</a>. Check Activity after expiry. Proxmate never forces shutdown. A protected, busy or changed VM may be retained. A timer more than 15 minutes late is skipped.</p>
           <p><strong>Repeat a build.</strong> In <a href="/#create">Create machine</a>, choose <strong>Use build</strong> beside a saved build, give the new guest a name and review it. Use <strong>Back</strong> to change your choices and supply fresh passwords. Long lists of saved builds and templates have a search box.</p>
           <p class="result"><strong>Check the result.</strong> To reuse the same login on future machines, open <a href="/#credentials">Credentials</a> and choose a Windows or Linux default under <strong>Defaults for new machines</strong>. After the job succeeds, sign in to the guest and run <code>choco list</code> to see the installed packages. To reuse the unattended setup elsewhere, open the ISO build’s job and choose <strong>Download reusable answer file</strong>. That archive uses placeholders for credentials.</p>
         </article>
@@ -100,6 +104,7 @@
           <ol>
             <li>Open <a href="/#media">ISO library</a> and choose the <strong>Proxmox server</strong> where you plan to build. Proxmox calls each server a <em>node</em>. The list shows files in the Proxmate ISO folder and ISO storage available to that server. A <strong>Candidate</strong> is a filename match.</li>
             <li>Need an image? Choose <strong>Add ISO</strong>. Use <strong>From computer</strong> for your own installer or <strong>Download</strong> for Ubuntu, Debian, Rocky Linux or the VirtIO drivers. Pick a destination. Paste a trusted SHA-256 if you have one. For example, choose Ubuntu Server 24.04 LTS, choose <strong>Review download</strong>, check the filename and storage and select <strong>Download ISO</strong>. Follow the job in Activity.</li>
+            <li>For a Windows test lab, choose <strong>Windows Server 2025 trial</strong>. <a href="https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025" target="_blank" rel="noopener noreferrer">Register with Microsoft</a> and read the terms. This English (US) image is for evaluation only. Choose <strong>Review download</strong>, check the build, size and storage, then confirm registration and evaluation use before <strong>Download ISO</strong>. Supply a trusted SHA-256 for comparison. You handle online activation within 10 days of installation. The evaluation lasts 180 days.</li>
             <li>Choose <strong>Check media</strong> on a file to inspect it, or <strong>Check installers</strong> to check one candidate for each unverified OS family. If prompted, configure verified Proxmox SSH in <a href="/#server">Server settings</a>. For Windows, select the VirtIO guest-tools ISO too.</li>
             <li>Look for <strong>Verified</strong> and, for Windows, inspect the reported editions. Choose <strong>Use in Create</strong> to carry that file and server into the wizard. A guided build copies the installer when needed.</li>
           </ol>
@@ -121,6 +126,17 @@
           </ol>
           <p class="result"><strong>Check the result.</strong> On Windows, <code>Test-Path C:\OpsTools</code> should return <code>True</code>. On Linux, <code>ls -ld /opt/lab-tools</code> should show the directory. For a single-use task, choose <strong>One-off script → Ansible YAML</strong>, paste a guest task list and review the targets.</p>
         </article>
+        <article id="guest-updates">
+          <h3>Which of my VMs need updates or a restart?</h3>
+          <ol>
+            <li>Open <a href="/#updates">Guest updates</a> under Automation. <strong>Refresh list</strong> reads the inventory and saved results. If your VM needs setup, start it and verify its guest login in Overview.</li>
+            <li>Select up to 20 VMs, for example <code>web01</code> and <code>apps01</code>. Choose <strong>Check for updates…</strong>, review the machines and logins, then start the check. It refreshes update information without installing packages or restarting.</li>
+            <li>Follow <a href="/#jobs">Activity</a>. Use <strong>Updates pending</strong> or <strong>Restart needed</strong> to filter the results. Windows includes security and critical updates. Linux checks APT or DNF packages. Unknown restart status needs an operator check.</li>
+            <li>To apply changes, select the machines and choose <strong>Install updates…</strong>. Review snapshot names and accounts. Leave <strong>Take a snapshot before updating each VM</strong> enabled for manual recovery. A failed snapshot skips that VM. Keep a separate backup.</li>
+            <li>Only enable <strong>Allow restarts when required</strong> when an interruption is safe. Confirm with <strong>Install updates</strong>. Each guest runs in turn. If a guest fails, check the log and scan it again before deciding whether to retry or restore.</li>
+          </ol>
+          <p class="result"><strong>Check the result.</strong> Review the latest count, restart signal and time. An update can make more packages eligible. When satisfied, remove retained snapshots separately in the VM’s Snapshots tab. A new snapshot will prevent automatic deletion of a temporary VM.</p>
+        </article>
         <article id="save-script">
           <h3>How do I turn a useful task into a script everyone can reuse?</h3>
           <ol>
@@ -136,6 +152,7 @@
         <h2 id="labs-heading"><span class="bi bi-diagram-3" aria-hidden="true"></span>Recreate labs</h2>
         <article id="repeatable-lab">
           <h3>How do I make a lab I can recreate or share?</h3>
+          <p>To start with an example, open <a href="/#labs/blueprints">Labs → Blueprints</a>. Filter by memory or search for a role such as Nginx. Expand <strong>Setup details</strong> for machines, media and manual steps. Choose <strong>Use blueprint</strong>, adjust each machine and script, then <strong>Save lab</strong> or <strong>Save &amp; set up</strong>. Only <strong>Deploy lab</strong> starts a reviewed build.</p>
           <p>For example, define an Ubuntu web server and a separate client once. A lab pack records their roles, dependencies, software steps and custom script source.</p>
           <ol>
             <li>In <a href="/#labs">Labs</a>, choose <strong>Create lab</strong> and name it. Select <strong>New machine</strong>, choose Ubuntu and enter <code>web01</code>. Choose <strong>Add to lab</strong>. Pick an install source under <strong>Settings &amp; order</strong>. In <strong>Scripts</strong>, add <strong>Install a Linux package</strong> with <code>nginx</code>, followed by <strong>Manage a Linux service</strong> with service <code>nginx</code> and state <code>started</code>.</li>
@@ -219,6 +236,15 @@
       </section>
       <section class="guide-group" aria-labelledby="maintain-heading">
         <h2 id="maintain-heading"><span class="bi bi-tools" aria-hidden="true"></span>Maintain machines</h2>
+        <article id="home-shortcuts">
+          <h3>How do I get back to the machines I use most?</h3>
+          <ol>
+            <li>Star a VM in <a href="/#machines">Inventory</a> or a saved pack in Labs. <a href="/#home">Home</a> lists favourites, recent connections, timers and jobs. Choose <strong>Open on startup</strong> to start there in this browser. A direct link still opens its own screen.</li>
+            <li>Choose <strong>Search</strong> or press <kbd>Ctrl+K</kbd>, <kbd>Cmd+K</kbd> or <kbd>/</kbd> outside forms. Try <code>connect</code> and a VM ID, or search for a name, tag, lab or workspace. Use the arrows, Enter and Escape.</li>
+            <li>Open the bell for recent job notifications. <strong>Mark all as read</strong> clears the indicator. Activity keeps the history.</li>
+            <li>On a VM choose <strong>Personalise</strong> to pick an icon or set <strong>Maintenance mode</strong> for 1, 4 or 24 hours. Routine findings in Health can be revealed during that window. Urgent or incomplete checks stay visible. These preferences and recent connections are local to the browser and selected server. <strong>Clear history</strong> removes the local recent sessions.</li>
+          </ol>
+        </article>
         <article id="vm-console">
           <h3>How can I watch an installation or reach a VM with no network?</h3>
           <ol>
@@ -243,6 +269,8 @@
         </article>
         <article id="machine-controls">
           <h3>How do I change a VM or find a performance spike?</h3>
+          <p>Choose <strong>Add notes</strong> or <strong>Edit notes</strong> on Overview and review the settings change. For a fresh VM with a similar size, go to <strong>Hardware → Create similar</strong>. Choose the OS, check the suggested sizing and select a login. When the original guided build matches this VM, you can also repeat its installer and software. Disk contents stay on the source. The new VM still needs a review and approval.</p>
+          <p>Start at <strong>Inventory → VM name → Troubleshoot</strong>. Review any issues first. For example, a changed IP calls for checking the current guest address before verifying the login. <strong>Check again</strong> refreshes the observations. <strong>Test connection</strong> checks the VM’s SSH or Remote Desktop port from Proxmate without signing in. On Windows, the guest agent reads the Remote Desktop policy, service and port. A timeout may mean a firewall, listener or route issue. Use <strong>Open console in browser</strong> to investigate without changing a firewall. Failed job logs in <strong>Activity</strong> include suggestions. No AI service or automatic repair is involved.</p>
           <ol>
             <li>Open <a href="/#machines">Inventory</a> and choose the machine name. In <strong>Performance</strong> select a period. Move the time slider with the arrow keys to compare CPU, memory, disk and network activity. A blank reading means Proxmox has no sample.</li>
             <li>In <strong>Hardware</strong>, choose <strong>Edit</strong> to change the label, start with host, tags and notes. This leaves the name inside the guest unchanged. Choose <strong>Edit order</strong> to select boot devices, <strong>Choose ISO</strong> to mount an installer or <strong>Eject</strong> to empty a drive.</li>

@@ -77,7 +77,19 @@ def test_guided_source_uses_owned_identity_and_frozen_choices(simple_lab, monkey
     assert source['tasks'][0]['params']=={'domain_name':'lab.example.test'}
     assert source['tasks'][0]['input_types']['dsrm_password']['type']=='password'
 
+    path='/api/simple/machine/build-source'
+    params=dict(**target,identity=machine_identity(current))
+    result=client.post(path,headers=h,json=params)
+    assert result.status_code==200 and result.json['sizing']==dict(cores=4,memory=8192)
+    assert result.json['job_id']==job_id and result.json['original']['domain_name']=='lab.example.test'
+    assert draft['password'] not in result.text and 'Original recovery' not in result.text
+    assert client.post(path,headers=h,json=target).status_code==400
+    assert client.post(path,headers={**h,'X-Proxmate-Server':'previous'},json=params).status_code==409
+
     current['smbios1']='uuid=replacement'
+    assert client.post(path,headers=h,json=params).status_code==400
+    replacement=client.post(path,headers=h,json=dict(**target,identity=machine_identity(current))).json
+    assert replacement==dict(sizing=dict(cores=4,memory=8192))
     fallback=inspect()
     assert fallback==dict(name='renamed',basis='hardware',os='windows',source=None,settings=dict(cores=4,memory=8192),tasks=[])
     current['smbios1']='uuid=created'

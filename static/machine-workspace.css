@@ -87,3 +87,21 @@
   .vm-tabs a { font-size:12px; }
   .vm-row > div:first-child { flex-basis:100%; }
 }
+
+.vm-checks .check-summary,.check-access,.check-history { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px }
+.check-summary { padding:12px 14px;background:var(--surface-soft);border-radius:10px;margin:0 0 12px }
+.check-line { display:grid;grid-template-columns:100px minmax(0,1fr);align-items:baseline;border-top:1px solid var(--divider);gap:12px }
+.check-line .vm-row { border:0;overflow-wrap:anywhere }
+.check-result { font-size:13px;font-weight:600;color:var(--muted) }
+.check-result i { margin-inline-end:4px }
+.check-attention .check-result,.job-guidance strong { color:var(--warning) }
+.check-ok .check-result { color:var(--success) }
+.check-info .check-result { color:var(--blue) }
+.check-access,.job-guidance { padding:16px;background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;margin-top:12px;font-size:14px }
+.check-access > div { flex:1 1 20rem }
+.check-access p,.job-guidance p { margin:5px 0 0;line-height:1.5;color:var(--muted) }
+.check-history { margin-top:16px;color:var(--muted);font-size:14px }
+@media(max-width:600px){
+  .check-line { grid-template-columns:1fr;gap:5px;padding-top:12px }
+  .check-line .vm-row { padding-top:0 }
+}

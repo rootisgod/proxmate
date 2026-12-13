@@ -3,6 +3,14 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 
+function assertWorkspaceLink(shell,link){
+  const route=link.hash.slice(1);
+  if(route.includes('/')){
+    assert.ok(['labs/blueprints','labs/runs'].includes(route),link.href);
+    assert.ok(shell.querySelector('#workspace-nav [data-view=labs]'));
+  }else assert.ok(shell.querySelector('#workspace-nav [data-view="'+route+'"]'),link.href);
+}
+
 test('Help is above API documentation and its topic and workspace links resolve',()=>{
   const dashboard=new JSDOM(fs.readFileSync('static/index.html','utf8'));
   const help=new JSDOM(fs.readFileSync('static/help.html','utf8'),{url:'https://dashboard.test/help'});
@@ -14,7 +22,7 @@ test('Help is above API documentation and its topic and workspace links resolve'
     const topics=[...guide.querySelectorAll('.guide-index a')].map(a=>a.hash.slice(1));
     assert.deepEqual(topics,[...guide.querySelectorAll('article[id]')].map(el=>el.id));
     for(const a of guide.querySelectorAll('a[href^="/#"]')){
-      assert.ok(shell.querySelector('#workspace-nav [data-view="'+a.hash.slice(1)+'"]'),a.href);
+      assertWorkspaceLink(shell,a);
     }
   }finally{dashboard.window.close();help.window.close()}
 });
@@ -29,7 +37,7 @@ test('manual lab tests link to real screens and save only local checkmarks',()=>
     const doc=w.document;
     assert.ok(help.window.document.querySelector('a[href="'+w.location.pathname+'"]'));
     for(const link of doc.querySelectorAll('a[href^="/#"]')){
-      assert.ok(dashboard.window.document.querySelector('#workspace-nav [data-view="'+link.hash.slice(1)+'"]'));
+      assertWorkspaceLink(dashboard.window.document,link);
       assert.equal(link.target,'_blank');
     }
     assert.equal(doc.querySelectorAll('.result input').length,8);
@@ -210,6 +218,254 @@ test('existing VMs ask for a missing login and show only the selected script inp
     assert.deepEqual(payload.tasks,[{id:'install-chocolatey',params:{}}]);
     assert.equal(payload.credential.username,'Administrator');
     assert.match(w.document.querySelector('#manage-title').textContent,/Review/);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Maintenance hides only routine findings until the chosen expiry on this server',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    const vm={node:'pve',vmid:201,name:'Test VM'};
+    const findings=['review','info','unknown','urgent'].map(level=>({...vm,level,category:'access',title:'Check '+level,detail:'Test'}));
+    const area=doc.createElement('div');doc.body.append(area);
+    w.saveGuestPreference(vm,{until:Date.now()+3600000});
+    w.showHealth(area,{machines:[vm],storage:[],backups:{},counts:{urgent:1,review:1,unknown:1,info:1},findings});
+    assert.equal(area.querySelectorAll('.health-item').length,2);
+    assert.ok(area.querySelector('.is-urgent.health-item')&&area.querySelector('.is-unknown.health-item'));
+    area.querySelector('[data-health-quiet]').click();
+    assert.equal(area.querySelectorAll('.health-item').length,4);
+    area.querySelector('[data-health-quiet]').click();
+    w.saveGuestPreference(vm,{until:Date.now()-1});
+    area.refreshMaintenance();
+    assert.equal(area.querySelectorAll('.health-item').length,4);
+    assert.equal(area.querySelector('[data-health-quiet]'),null);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Home and Inventory share scoped favourites and only show recent sessions for matching machines',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,original=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  w.fetch=async(url,opts)=>{
+    if(url==='/api/simple/timers')return {ok:true,json:async()=>[{enabled:true,label:'Lab timer',due:100}]};
+    if(url==='/api/simple/labs/packs')return {ok:true,json:async()=>[{id:'one',name:'Trial lab',machine_count:2,created:100}]};
+    return original(url,opts);
+  };
+  try{
+    await click('[data-star=machine]');
+    await click('[data-machine-status=favourites]');
+    assert.equal($('.machine-link').textContent.trim(),'Test VM');
+    await click('nav [data-view=labs]');
+    await click('[data-star=pack]');
+    await click('nav [data-view=home]');
+    assert.match($('#content').textContent,/Trial lab/);
+    assert.match($('#home-timers').textContent,/Lab timer/);
+    assert.equal($('#home-start').checked,false);
+    await click('#home-start');
+    assert.equal(w.eval("preference('preferences').startHome"),true);
+    assert.equal(w.eval("localWorkspace.read('other','preferences').startHome"),undefined);
+    assert.equal(w.eval("Object.keys(localWorkspace.read('other','machines')).length"),0);
+    w.eval("localWorkspace.connected(serverInfo.id,{...mgGuests()[0],password:'never-store',host:'192.0.2.123'},'ssh');renderHome()");
+    assert.ok($('[data-forget-recent]'));
+    const saved=w.localStorage.getItem('proxmate.workspace.v1.selected-server.recent');
+    assert.ok(saved.includes('ssh')&&!saved.includes('never-store')&&!saved.includes('192.0.2.123'));
+    w.eval("mgGuests()[0].name='Replacement';renderHome()");
+    assert.equal($('[data-forget-recent]'),null);
+    assert.equal($('[data-star=machine]').getAttribute('aria-pressed'),'false');
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('global search handles keyboard selection and does not intercept typing or open dialogs',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  const $=s=>doc.querySelector(s);
+  const key=(target,name,flags)=>target.dispatchEvent(new w.KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...flags}));
+  try{
+    key($('#machine-search'),'/');
+    assert.equal($('#quick-search').open,false);
+    key(doc.body,'k',{ctrlKey:true});
+    const input=$('#quick-search input');
+    assert.equal(doc.activeElement,input);
+    key(input,'ArrowDown');assert.equal(input.getAttribute('aria-activedescendant'),'quick-1');
+    input.value='201';input.dispatchEvent(new w.Event('input'));
+    assert.match($('#quick-results [aria-selected=true]').textContent,/Test VM/);
+    key(input,'Escape');assert.equal($('#quick-search').open,false);
+    key(doc.body,'/');
+    input.value='Create machine';input.dispatchEvent(new w.Event('input'));
+    key(input,'Enter');await f.settle();
+    assert.equal(w.location.hash,'#create');
+    $('#manage-dialog').showModal();
+    key(doc.body,'k',{metaKey:true});
+    assert.equal($('#quick-search').open,false);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('notification centre marks terminal results as read without retaining a job log',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    w.eval("jobs=[{id:'private',display_name:'Failed setup',created:100,updated:101,status:'failed',log:'private log'}];updateInbox()");
+    assert.equal(doc.querySelector('#open-inbox span').hidden,false);
+    doc.querySelector('#open-inbox').click();
+    assert.match(doc.querySelector('#inbox-items').textContent,/Failed setup/);
+    doc.querySelector('[data-read-inbox]').click();
+    assert.equal(doc.querySelector('#open-inbox span').hidden,true);
+    const saved=w.localStorage.getItem('proxmate.workspace.v1.selected-server.preferences');
+    assert.ok(saved&&!saved.includes('private'));
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Create similar uses valid hardware minimums and keeps a separate guided review',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,original=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const target={node:'pve',vmid:201,identity:'current'};
+  w.fetch=async(url,opts)=>{
+    const ok=value=>({ok:true,json:async()=>value});
+    if(url==='/api/simple/machine')return ok({...target,name:'Windows guest',hardware:{drives:[],tags:[],networks:[],boot_order:[],optical_slots:[],disk_slots:[]},
+      status:'stopped',jobs:[],logins:[],connection:{},addresses:[],platform:'windows'});
+    if(url==='/api/simple/machine/backup')return ok({latest:null,coverage:{}});
+    if(url==='/api/simple/machine/build-source'){
+      assert.deepEqual(JSON.parse(opts.body),target);
+      return ok({sizing:{cores:3,memory:2048,disk:24},original:{os:'windows',purpose:'vm',edition:'Standard',password_login:true},job_id:'source'});
+    }
+    return original(url,opts);
+  };
+  try{
+    await click('.machine-link');
+    await click('[data-vm-section=hardware]');
+    await click('[data-vm-action=similar]');
+    await click('#manage-submit');
+    assert.equal($('#simple-fields [name=cores]').value,'3');
+    assert.equal($('#simple-fields [name=memory_gb]').value,'4');
+    assert.equal($('#simple-fields [name=disk]').value,'64');
+    assert.equal($('#simple-fields [name=password]').value,'');
+    await click('#simple-close');
+    await click('[data-vm-action=similar]');
+    $('#manage-fields [name=basis]').value='original';
+    await click('#manage-submit');
+    assert.equal($('#manage-title').textContent,'Create another VM');
+    assert.equal($('#manage-fields [name=password]').value,'');
+    assert.equal(f.calls.some(([url])=>url==='/api/simple/run'),false);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Troubleshoot keeps service checks optional and discards old results when switching tabs',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,original=w.fetch;
+  const target={node:'pve',vmid:201,identity:'original'},probes=[];
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  let finish;
+  const ok=value=>({ok:true,json:async()=>value});
+  w.fetch=async(url,opts)=>{
+    if(url==='/api/simple/machine')return ok({...target,name:'Web',hardware:{networks:[]},status:'running',jobs:[],
+      logins:[],connection:{},addresses:[{host:'192.0.2.21'}],agent_status:'responding',platform:'linux'});
+    if(url==='/api/simple/machine/backup')return ok({latest:null,coverage:{status:'complete'}});
+    if(url==='/api/simple/machine/troubleshoot'){
+      const request=JSON.parse(opts.body);
+      probes.push(request);
+      if(request.check_access)await new Promise(resolve=>{finish=resolve});
+      return ok({checked_at:100,can_check_access:true,checks:[
+        {status:'ok',title:'Power',detail:'Running'},
+        {status:'attention',title:'Check <guest>',detail:'Look here',action:'overview'}]});
+    }
+    if(url==='/api/jobs/failed-example')return ok({id:'failed-example',status:'failed',log:'error',
+      guidance:{title:'Check storage',next_step:'Inspect <disk>.'}});
+    return original(url,opts);
+  };
+  try{
+    await click('.machine-link');
+    assert.equal(probes.length,0);
+    await click('[data-vm-section=troubleshoot]');
+    assert.deepEqual(probes,[{...target,check_access:false}]);
+    assert.match($('.check-line').textContent,/Check <guest>/);
+    assert.equal($('.check-line guest'),null);
+    await click('[data-check-access]');
+    assert.deepEqual(probes[1],{...target,check_access:true});
+    await click('[data-vm-section=overview]');
+    finish();await f.settle();
+    assert.equal($('.check-line'),null);
+    w.eval('openJobLog("failed-example")');await f.settle();
+    assert.match($('.job-guidance').textContent,/Check storage.*<disk>/);
+    assert.equal($('.job-guidance disk'),null);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('lab blueprints filter by footprint and open an editable copy with the original settings',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,original=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const small={id:'web',category:'Web & data',summary:'First project',guidance:'Try it out',
+    design:{name:'Web server',machines:[{key:'node01',os:'ubuntu',source:{kind:'cloud'},after:[],
+      settings:{cores:1,memory:1024,disk:16},tasks:[{id:'linux-package',params:{package:'nginx'}}]}]}};
+  const big=structuredClone(small);big.id='large';big.design.machines[0].settings.memory=4096;
+  let count=0;
+  try{
+    w.fetch=async(url,opts)=>{
+      if(url==='/api/simple/labs/blueprints')return {ok:true,json:async()=>[small,big]};
+      if(url==='/api/simple/labs/packs'&&opts?.method==='POST'){
+        ++count;
+        const request=JSON.parse(opts.body);
+        assert.deepEqual(request,{...small.design,name:'My lab'});
+        return {ok:true,json:async()=>({id:'new',name:request.name})};
+      }
+      return original(url,opts);
+    };
+    await click('nav [data-view=labs]');
+    await click('[data-lab-list=blueprints]');
+    assert.equal(w.location.hash,'#labs/blueprints');
+    assert.equal(doc.querySelectorAll('.blueprint-card').length,2);
+    const search=$('.blueprint-filters input'),memory=$('[aria-label="Total memory"]');
+    search.value='nginx';search.dispatchEvent(new w.Event('input'));
+    memory.value='2';memory.dispatchEvent(new w.Event('change'));
+    assert.equal(doc.querySelectorAll('.blueprint-card').length,1);
+    assert.match($('.blueprint-card').textContent,/1 GiB RAM/);
+    await click('[data-blueprint=web]');
+    assert.equal($('[name=lab_name]').value,'Web server');
+    assert.equal($('[name=memory_gb]').value,'1');
+    assert.equal(count,0);
+    $('[name=lab_name]').value='My lab';
+    await click('#lab-next');
+    assert.equal(count,1);
+    assert.equal($('#lab-title').textContent,'Lab saved');
+    assert.equal(small.design.name,'Web server');
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Windows Server trial keeps the ISO behind registration and separate download approval',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,original=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const id='windows-server-2025-eval',evaluation_page='https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025';
+  const posts=[];
+  try{
+    w.fetch=async (url,opts)=>{
+      const prefix='/api/simple/media';
+      if(!url.startsWith(prefix))return original(url,opts);
+      const ok=data=>({ok:true,json:async()=>data});
+      if(url===prefix)return ok({node:'pve',nodes:[{node:'pve',status:'online'}],warnings:[],files:[],driver_isos:[],
+        destinations:[{storage:'local',available_bytes:10*2**30}],downloads:[{id:'virtio',label:'Guest tools'},
+          {id,label:'Windows Server 2025 Evaluation',origin:'Microsoft',evaluation_page}]});
+      posts.push(JSON.parse(opts.body));
+      if(url===prefix+'/plan')return ok({id:'trial',operation:'iso-download',node:'pve',filename:'Server-Eval.iso',
+        volume:'local:iso/Server-Eval.iso',url:'https://software-static.download.prss.microsoft.com/image.iso',size:8152356864,evaluation_page});
+      if(url===prefix+'/run')return ok({id:'download'});
+      throw Error(url);
+    };
+    await click('nav [data-view=media]');
+    await click('[data-get-eval]');
+    assert.equal($('#manage-fields [name=source]').value,id);
+    assert.equal($('#iso-terms a').href,evaluation_page);
+    assert.match($('#iso-terms').textContent,/180 days.*10 days/);
+    await click('#manage-submit');
+    assert.equal(posts[0].source,id);
+    assert.match($('#manage-fields').textContent,/Server-Eval.iso.*7.59 GiB/);
+    await click('#manage-submit');
+    assert.equal(posts.length,1);
+    assert.match($('#manage-error').textContent,/registration/);
+    await click('[name=evaluation_confirmed]');
+    await click('#manage-submit');
+    assert.deepEqual(posts[1],{plan_id:'trial',confirmed:true,risk_confirmed:false,evaluation_confirmed:true});
     assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });
@@ -870,6 +1126,81 @@ test('Inventory scans backups on request, filters by age and reviews the exact b
     form.elements.confirmed.click();await submit();
     assert.deepEqual(submissions[2],{plan_id:'check',confirmed:true});
     assert.equal($('#job-log').dataset.job,'done');assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('a single VM timer defaults to shutdown and a destructive review requires the reviewed name',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    const fetch=w.fetch;
+    w.fetch=async(url,opts)=>{
+      const r=await fetch(url,opts);
+      if(url==='/api/simple/plan'){
+        const plan=await r.json();
+        plan.temporary=JSON.parse(opts.body).temporary;
+        plan.machines[0].name='scratch';
+      }
+      return r;
+    };
+    await f.build('ubuntu');
+    const form=doc.querySelector('#simple-form'), fields=form.elements;
+    assert.equal(fields.lifetime.value,'');
+    fields.name.value='scratch';
+    fields.lifetime.value='4';fields.lifetime.onchange();
+    assert.equal(fields.expiry.value,'shutdown');
+    fields.expiry.value='delete';
+    fields.count.value='2';fields.count.oninput();
+    assert.equal(doc.querySelector('#lifetime').hidden,true);
+    fields.count.value='1';fields.count.oninput();
+    assert.equal(fields.lifetime.value,'');
+    fields.lifetime.value='4';fields.lifetime.onchange();
+    assert.equal(fields.expiry.value,'shutdown');
+    fields.expiry.value='delete';fields.expiry.onchange();
+    doc.querySelector('#simple-quick').click();await f.settle();
+    const body=f.calls.find(([url])=>url==='/api/simple/plan')[1];
+    assert.deepEqual(body.temporary,{hours:4,action:'delete'});
+    assert.ok(!('lifetime' in body)&&!('expiry' in body));
+    fields.temporary_confirmed.checked=true;
+    fields.confirmed.checked=true;
+    fields.delete_name.value='incorrect';
+    doc.querySelector('#simple-next').click();await f.settle();
+    assert.ok(!f.calls.some(([url])=>url==='/api/simple/run'));
+    fields.delete_name.value='scratch';
+    doc.querySelector('#simple-next').click();await f.settle();
+    assert.deepEqual(f.calls.find(([url])=>url==='/api/simple/run')[1],{plan_id:'simple-plan',confirmed:true,
+      risk_confirmed:false,temporary_confirmed:true,delete_name:'scratch'});
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Home can extend a temporary VM from its last due time and cancel the timer',async()=>{
+  const f=await fixture(),{w}=f,doc=w.document;
+  try{
+    const fetch=w.fetch,initial=Math.floor(Date.now()/1000)+3600;
+    const timer={id:'timer',due:initial,enabled:true,label:'Shut down scratch',temporary:{action:'shutdown'}};
+    const writes=[];
+    w.fetch=async(url,opts)=>{
+      if(url==='/api/simple/timers')return {ok:true,json:async()=>[structuredClone(timer)]};
+      if(url.startsWith('/api/simple/timers/')){
+        const body=JSON.parse(opts.body);
+        writes.push([url,body]);
+        if(url.endsWith('/extend'))timer.due+=body.hours*3600;
+        else timer.enabled=false;
+        return {ok:true,json:async()=>structuredClone(timer)};
+      }
+      return fetch(url,opts);
+    };
+    doc.querySelector('nav [data-view=home]').click();await f.settle();
+    doc.querySelector('#home-timers [data-extend]').click();
+    doc.querySelector('#manage-fields [name=hours]').value='8';
+    doc.querySelector('#manage-submit').click();await f.settle();
+    assert.equal(Number(doc.querySelector('[data-due]').dataset.due),initial+8*3600);
+    doc.querySelector('#home-timers [data-keep]').click();doc.querySelector('#manage-submit').click();
+    await f.settle();
+    assert.ok(doc.querySelector('#home-timers').hidden);
+    assert.deepEqual(writes,[['/api/simple/timers/extend',{id:'timer',due:initial,hours:8,confirmed:true}],
+                            ['/api/simple/timers/cancel',{id:'timer',confirmed:true}]]);
+    assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });
 
@@ -3016,13 +3347,13 @@ test('reopening a saved lab handles optional manifest fields, stale dialogs and 
     const shelf=doc.querySelector('#lab-packs');
     assert.match(shelf.textContent,/Saved pack.*2 machines/);
     assert.equal(shelf.querySelector('a').getAttribute('href'),'/api/simple/labs/packs/portable/export');
-    shelf.querySelector('button').click();await f.settle();
+    shelf.querySelector('[data-pack-action=setup]').click();await f.settle();
     doc.querySelector('#lab-close').click();doc.querySelector('#lab-import').click();
     resolveInspection(pack);await f.settle();
     assert.equal(doc.querySelector('#lab-title').textContent,'Import lab pack');
     assert.equal(doc.querySelector('#lab-fields a[download]').getAttribute('href'),'/api/simple/labs/example');
     doc.querySelector('#lab-close').click();
-    shelf.querySelector('button').click();await f.settle();
+    shelf.querySelector('[data-pack-action=setup]').click();await f.settle();
     doc.querySelector('#lab-dialog').dispatchEvent(new w.Event('close'));
     resolveInspection(pack);await f.settle();
     const names=[...doc.querySelectorAll('#lab-fields [name=name]')].map(n=>n.value);
@@ -3126,7 +3457,7 @@ test('existing-only lab deliberately selects its target, uses the saved login an
   };
   try{
     doc.querySelector('nav [data-view=labs]').click();await f.settle();
-    doc.querySelector('#lab-packs button').click();await f.settle();
+    doc.querySelector('#lab-packs [data-pack-action=setup]').click();await f.settle();
     assert.equal(f.calls.some(([url])=>url==='/api/simple/options'),false);
     const target=doc.querySelector('#lab-fields [name=target]');
     assert.equal(target.value,'');assert.equal(target.querySelector('[value="pve:202"]').disabled,true);
@@ -3231,6 +3562,80 @@ test('Create machine filters large template and saved build lists independently'
     assert.equal(doc.querySelectorAll('.template-shelf .saved-build:not([hidden])').length,1);
     assert.equal(matches('.template-shelf','').length,templates.length);
     assert.equal(matches('#saved-builds','').length,builds.length);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Guest updates lists saved results, pins the chosen VMs, and checks without installing',async()=>{
+  const f=await fixture(),{w}=f,doc=w.document,fetch=w.fetch,calls=[];
+  const one={node:'pve',vmid:201,identity:'a'},two={node:'pve',vmid:202,identity:'b'};
+  const machines=[{...one,ready:true,name:'box01',platform:'windows',status:'running',
+    last:{job_id:'j',mode:'check',status:'succeeded',available:13,reboot_required:true,checked_at:123}},
+    {...two,name:'box02',ready:true,status:'running',platform:'linux'},
+    {node:'pve',vmid:203,name:'other',ready:false,reason:'Verify guest login'}];
+  const ok=data=>({ok:true,json:async()=>data});
+  w.fetch=async(url,opts)=>{
+    if(url==='/api/simple/updates')return ok({server_id:f.server.id,limit:20,machines});
+    if(url.startsWith('/api/simple/updates/')){
+      const data=JSON.parse(opts.body);
+      calls.push(data);
+      return ok({...data,server_id:f.server.id,id:'check',reboot:false,snapshot_before:false,scope:{}});
+    }
+    return fetch(url,opts);
+  };
+  try{
+    doc.querySelector('nav [data-view=updates]').click();await f.settle();
+    assert.equal(calls.length,0);
+    assert.match(doc.querySelector('#update-list').textContent,/13 pendingRestart needed/);
+    assert.equal(doc.querySelectorAll('[data-update-key]:enabled').length,2);
+    doc.querySelector('[data-update-reload]').click();await f.settle();
+    assert.equal(calls.length,0);
+    const filter=doc.querySelector('.update-filters select');
+    filter.value='reboot';filter.onchange();
+    assert.equal(doc.querySelectorAll('.update-row').length,1);
+    doc.querySelector('#update-all').click();
+    filter.value='';filter.onchange();
+    assert.equal(doc.querySelectorAll('[data-update-key]:checked').length,1);
+    doc.querySelector('[data-update-action=check]').click();await f.settle();
+    assert.deepEqual(calls,[{mode:'check',targets:[one]}]);
+    assert.equal(doc.querySelector('.update-options'),null);
+    doc.querySelector('#manage-submit').click();await f.settle();
+    assert.deepEqual(calls[1],{plan_id:'check',confirmed:true});
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Guest updates never submits an older review after changing snapshot and reboot choices',async()=>{
+  const f=await fixture(),{w}=f,doc=w.document,fetch=w.fetch,requests=[],sent=[];
+  const machine={node:'pve',vmid:201,identity:'selected',name:'web',ready:true,platform:'linux'};
+  const ok=data=>({ok:true,json:async()=>data});
+  w.fetch=async(url,opts)=>{
+    if(url==='/api/simple/updates')return ok({server_id:f.server.id,limit:20,machines:[machine]});
+    if(url==='/api/simple/updates/plan')return new Promise(resolve=>{
+      const data=JSON.parse(opts.body);
+      requests.push({data,finish:id=>resolve(ok({...data,id,server_id:f.server.id,scope:{linux:'Packages'},
+        targets:[{...machine,credential_name:'Guest login'}]}))});
+    });
+    if(url==='/api/simple/updates/run'){sent.push(JSON.parse(opts.body));return ok({id:'job'})}
+    return fetch(url,opts);
+  };
+  try{
+    w.eval('openGuestUpdates('+JSON.stringify(machine)+')');await f.settle();
+    doc.querySelector('[data-update-action=install]').click();await f.settle();
+    const submit=doc.querySelector('#manage-submit');
+    assert.ok(submit.disabled);
+    assert.equal(requests[0].data.snapshot_before,true);
+    assert.equal(requests[0].data.reboot,false);
+    doc.querySelector('.update-options input[name=snapshot_before]').click();
+    doc.querySelector('.update-options input[name=reboot]').click();await f.settle();
+    assert.ok(submit.disabled);
+    assert.equal(requests.length,3);
+    requests[2].finish('current');await f.settle();
+    requests[0].finish('old');requests[1].finish('older');await f.settle();
+    assert.match(doc.querySelector('#update-review').textContent,/No pre-update snapshots/);
+    assert.ok(!submit.disabled);
+    submit.click();await f.settle();
+    assert.deepEqual(sent,[{plan_id:'current',confirmed:true,reboot_confirmed:true}]);
     assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });

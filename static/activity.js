@@ -17,6 +17,7 @@ function acceptActivityFeed(feed){
   activityError='';
   jobs=next;
   observeJobs(jobs,serverInfo.connected?serverInfo.id:null);
+  if(changed)updateInbox();
   return changed;
 }
 

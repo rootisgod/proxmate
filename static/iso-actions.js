@@ -36,6 +36,13 @@ async function stageIso(file,hash,progress,stage){
   }
 }
 
+function evaluationNotes(){
+  return '<div class="iso-evaluation"><strong>Windows Server 2025 Evaluation</strong>'+
+    '<p>For evaluation and testing only. The trial expires after 180 days. Activate online within 10 days to avoid automatic shutdown.</p>'+
+    '<a target="_blank" rel="noopener noreferrer" href="https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025">Register with Microsoft ↗</a> · '+
+    '<a target="_blank" rel="noopener noreferrer" href="https://www.microsoft.com/content/dam/microsoft/usetm/documents/windows-server/2025-datacenter-and-standard/retail/UseTerms_Retail_WindowsServer2025_DatacenterAndStandard_English.pdf#page=8">See evaluation terms ↗</a></div>';
+}
+
 function isoReview(plan,active,refresh,stage){
   const action=plan.operation;
   const label={'iso-delete':'Delete ISO','iso-download':'Download ISO','iso-upload':'Save to storage','iso-checksum':'Calculate SHA-256'}[action];
@@ -45,6 +52,7 @@ function isoReview(plan,active,refresh,stage){
   const body='<div class="iso-summary">'+workspaceArtwork('media','page-symbol')+'<div><strong>'+esc(plan.filename)+'</strong>'+
     '<p>'+esc(plan.node)+' · '+esc(plan.volume||plan.source)+(plan.size?' · '+mediaSize(plan.size):'')+'</p></div></div>'+
     (plan.url?'<p>Download from <strong>'+esc(new URL(plan.url).hostname)+'</strong> over HTTPS.</p>':'')+hash+notes+
+    (plan.evaluation_page?evaluationNotes()+wc('evaluation_confirmed','I registered with Microsoft and will use this ISO for evaluation under the applicable terms.'):'')+
     (action==='iso-delete'?'<p>This permanently removes the ISO from Proxmox storage. Proxmate will check attachments again before removal.</p>'+
       wc('risk_confirmed','Remove this ISO from storage.')+wf('confirmation','Type <strong>'+esc(plan.confirmation)+'</strong> to confirm','','text','required autocomplete="off"'):
       '<p>'+(action==='iso-checksum'?'The checksum and any comparison will appear in the job log.':
@@ -52,7 +60,9 @@ function isoReview(plan,active,refresh,stage){
   const submit=async values=>{
     if(!active())throw Error('The selected server changed. Reopen ISO library.');
     if(plan.dangerous&&(!values.risk_confirmed||values.confirmation!==plan.confirmation))throw Error('Confirm deletion and type the exact filename.');
-    const result=await api('simple/media/run',{plan_id:plan.id,confirmed:true,risk_confirmed:!!values.risk_confirmed,confirmation:values.confirmation});
+    if(plan.evaluation_page&&!values.evaluation_confirmed)throw Error('Confirm registration and evaluation use first.');
+    const result=await api('simple/media/run',{plan_id:plan.id,confirmed:true,risk_confirmed:!!values.risk_confirmed,
+      confirmation:values.confirmation,evaluation_confirmed:values.evaluation_confirmed});
     if(stage)stage.queued=true;
     if(!active()||mgSave!==submit)return;
     $('#manage-dialog').close();
@@ -62,7 +72,7 @@ function isoReview(plan,active,refresh,stage){
   mgDialog('Review ISO operation',body,submit,label);
 }
 
-function addIso(listing,active,refresh){
+function addIso(listing,active,refresh,source=''){
   const stores=listing.destinations||[];
   if(!stores.length){
     mgDialog('Add ISO','<p>No active ISO storage was found on this node. Check the storage settings or choose another node.</p>',
@@ -73,8 +83,8 @@ function addIso(listing,active,refresh){
     const choices=(listing.downloads||[]).map(item=>[item.id,item.label]);
     const controls='<div class="iso-source"><button type="button" aria-pressed="'+!download+'">From computer</button>'+
       '<button type="button" aria-pressed="'+download+'">Download</button></div>';
-    const file=download?mgSelect('source','Official installer or drivers',choices)+
-      '<p class="subtle" id="iso-publisher"></p>':'<label>ISO file<input type="file" accept=".iso" name="image" required></label>'+
+    const file=download?mgSelect('source','Official installer or drivers',choices,source)+
+      '<div id="iso-terms"></div><p class="subtle" id="iso-publisher"></p>':'<label>ISO file<input type="file" accept=".iso" name="image" required></label>'+
       '<p>Up to 16 GiB. Keep this tab open while the file is staged on Proxmate. Closing the dialog discards the temporary copy.</p>';
     const destination=mgSelect('storage','Destination on '+esc(listing.node),stores.map(s=>[s.storage,s.storage+
       (Number.isFinite(s.available_bytes)?' · '+inventorySize(s.available_bytes)+' free':'')]),storage);
@@ -120,6 +130,7 @@ function addIso(listing,active,refresh){
     if(download){
       fields.source.onchange=()=>{
         const item=listing.downloads.find(option=>option.id===fields.source.value);
+        $('#iso-terms').innerHTML=item?.evaluation_page?evaluationNotes():'';
         $('#iso-publisher').textContent=item?item.origin+' · '+(item.published_sha256?'Checks the publisher’s SHA-256 before upload.':'Supply an independent hash to verify the ISO.'):'';
       };
       fields.source.onchange();
@@ -129,7 +140,7 @@ function addIso(listing,active,refresh){
       if(!stage.queued)stage.cancel?.();
     },{once:true});
   }
-  show(false);
+  show(!!source);
 }
 
 async function isoDetails(listing,file,active,refresh){

@@ -47,6 +47,14 @@ The updater checks the installed image, stages the latest stable release and che
 
 ## Dashboard tour
 
+**Home** brings together resource use, favourites, recent sessions, upcoming timers and jobs. Choose **Open on startup** to make it this browser's landing page for the selected server. Star machines in Inventory and saved lab packs in Labs. Use **Ctrl+K**, **Cmd+K** or **/** outside forms for search and shortcuts. Use the bell for recent job notifications.
+
+**Temporary VMs** let you choose how long to keep a single new machine. Under **Create machine → Keep this VM**, choose one hour to a week. The clock starts after a successful build. Shutdown keeps the disks. Permanent deletion requires typing the reviewed name. Extend the deadline or choose **Keep VM** on Home, the VM or Schedules before it queues. Missed windows, protection, a changed identity or a failed graceful shutdown retain the VM. Saved builds keep no timer.
+
+**Guest updates** checks up to 20 running VMs with verified logins. Check Windows security and critical updates or Linux package upgrades via APT or DNF, then review installation separately. Pre-update snapshots default on and restarts default off. Review individual results in Activity and the last check time, remaining count and restart status in Guest updates. Proxmate never runs a scan simply because you opened the page.
+
+On a VM, **Personalise** picks an icon and temporarily hides routine Health findings in this browser. Urgent and incomplete checks stay visible. **Overview → Edit notes** uses the normal reviewed Proxmox settings change. **Hardware → Create similar** opens a fresh guided build from current sizing or, where available, the original build. It leaves disk contents and existing connections on the source.
+
 These screenshots show the current source build with example homelab data.
 
 **Inventory.** Here, the DNS and monitoring VMs are selected for the same script run. You can see their host nodes, power state and allocated resources before you act.
@@ -97,12 +105,16 @@ Proxmate opens in **Dark** mode unless this browser has a saved preference. Use 
 
 **Add ISO** accepts browser uploads up to 16 GiB or downloads from built-in Ubuntu, Debian, Rocky Linux and VirtIO feeds. Review the release, SHA-256 and destination before saving. Published SHA-256 values are checked when available. Without an expected value the job reports a calculated hash only. **Details** lists guest, template and snapshot references and offers a checksum job or confirmed removal of unused media. Allow temporary dashboard disk space for a full image plus 512 MiB free. If using a reverse proxy, allow 4 MiB request bodies. Staged uploads are local to one dashboard process and disappear on restart.
 
+**Windows Server 2025 trial** opens the English (US) evaluation image in ISO library. [Register with Microsoft](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025) and review the [evaluation terms](https://www.microsoft.com/content/dam/microsoft/usetm/documents/windows-server/2025-datacenter-and-standard/retail/UseTerms_Retail_WindowsServer2025_DatacenterAndStandard_English.pdf#page=8) and terms supplied with the software. Use it for evaluation only, outside production. Microsoft specifies a 180-day evaluation and online activation within the first 10 days. A short VM lifetime does not grant use rights. Review the pinned build, size and storage, confirm registration and intended use, then choose **Download ISO**. Supply an independent SHA-256 for comparison. Once saved, check the installer with a compatible VirtIO ISO and select an evaluation edition in Create machine or Labs. Proxmate does not register, activate or extend the trial for you.
+
 ### Create and share a lab
 
 For a Windows pair, choose **Create machine → Windows domain lab** or open the same starter in **Labs**. Enter a new forest name once. The starter prepares `dc01` and `member01` and waits for promotion and all controller scripts before starting the member. Expand **Add script** on either machine to customise it. **Edit machines & step order** opens the full designer with your choices.
 
 - **Finish on the member** is the default. Proxmate puts `Join-LabDomain.ps1` on the public desktop. After the builds succeed, point the member’s DNS at the controller, run the helper as administrator and enter a join credential. Extra member scripts run before that manual step.
 - **Join automatically** takes a short domain account name. Supply its password at setup. The account must have join rights by then. Proxmate restarts the guest if needed and verifies the secure channel before running extra member scripts. Keep network DNS if it already resolves the domain. Otherwise choose **Use dc01 for DNS** to replace IPv4 DNS on the new member’s single active adapter with the controller’s verified address. Arrange a stable address for the controller separately. See the [domain lab walkthrough](static/help.html#domain-lab).
+
+Start under **Labs → Blueprints** for editable examples including a domain controller and member, a three-machine office, a small Nginx server and a mixed Linux lab. Search by software and filter by total RAM. **Setup details** lists what you need and what you finish manually. **Use blueprint** opens an independent draft. A saved copy can be exported before any infrastructure is selected.
 
 For a different layout, open **Labs → Create lab**. Name the lab and add a machine. Choose Windows, Ubuntu, Debian or Rocky, pick an installation source in **Settings & order**, then add ordered steps in **Scripts**. Use **Starts after** for dependencies. **Save lab** stores the definition. **Save & set up** also opens local setup. Matching ISO machines can share the installer, location and edition. Logins and password prompts stay separate. Check the summary and approve **Deploy lab** to start the jobs.
 
@@ -228,6 +240,8 @@ In **Inventory**, select one or more VMs and choose **Run script**, **Power on**
 For Windows, open the machine and choose **Check WinRM setup** to inspect its service and listener. Review the management client IP or subnet before enabling HTTPS on port 5986. If the guest agent is unavailable, the same dialog provides elevated console commands. After setup, test the guest login. The inventory shows the time of the last successful Windows login recorded for that VM ID. Existing Linux guests need SSH enabled. Without an agent or with ambiguous addresses/untrusted certificates, use the machine’s **Guest connection** or **Manual settings**; certificate verification is never disabled automatically.
 
 ### Open a machine
+
+Choose **Troubleshoot** for local checks of power, locks, adapters, guest agent, addresses, saved login verification and reported filesystem usage. **Test connection** checks the selected guest’s RDP or SSH port from Proxmate without logging in. The Windows check reads policy, service status and port through the guest agent. Use the suggested links to investigate. Failed jobs in **Activity** include a short explanation and a next step. These checks use local rules and do not send logs to an AI service or make repairs.
 
 Select a machine name to see its resources, guest addresses and interfaces, latest visible backup for that VM ID, and recent matching jobs. **Open console** opens the selected guest on your Proxmox server. Use **Copy IP** or open a job to read its log.
 
@@ -460,9 +474,11 @@ Backend tests cover authentication, secrets, frozen plans, snapshot failures, bu
 
 ```sh
 docker run --rm --network none --entrypoint python -v C:/Code/proxmate/tests:/tests:ro proxmate-proxmate /tests/container_check.py
+docker run --rm --network none --entrypoint python -v C:/Code/proxmate/tests:/tests:ro proxmate-proxmate /tests/update_playbook_check.py
+docker run --rm --network none --entrypoint python -v C:/Code/proxmate/tests:/tests:ro proxmate-proxmate /tests/update_apt_check.py
 ```
 
-Adjust the bind mount on another machine. This checks authentication, static routes and the installed Ansible collections without executing guest tasks. Full visual/mobile review and actual WinRM/SSH/installer execution still need validation on the intended server.
+Adjust the bind mount on another machine. The first command checks authentication, static routes and the installed Ansible collections. The update tests exercise controller decisions with synthetic Windows and Linux module replies, then check and upgrade a real local test package in a temporary APT repository and private dpkg root. No guest or external package mirror is contacted. Actual WinRM, SSH and installer execution still need validation on the intended server.
 
 Inspired by [Creating Proxmox Templates with Ansible](https://www.rootisgod.com/2024/Creating-Proxmox-Templates-with-Ansible/). Template creation intentionally refuses VM-ID collisions rather than deleting existing guests.
 

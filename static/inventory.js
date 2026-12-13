@@ -86,6 +86,7 @@ function visibleGuests(guests,backup){
   const {query,status,sort}=machineFilters;
   const needle=query.trim().toLowerCase();
   const filtered=guests.filter(g=>(!['running','stopped'].includes(status)||g.status===status)&&
+    (status!=='favourites'||guestPreference(g).favourite)&&
     [machineName(g),g.node,g.vmid,...guestTags(g)].some(v=>String(v).toLowerCase().includes(needle))&&
     (!backup||backupMatches(backup,g)));
   const byName=(a,b)=>inventoryNames.compare(machineName(a),machineName(b))||a.vmid-b.vmid;
@@ -114,6 +115,8 @@ function inventoryControls(guest,key){
     '<button type="button" data-refresh-connection="'+key+'">Refresh connection</button>'+
     '<button type="button" data-backup-vm="'+key+'">Back up…</button>'+
     '<button type="button" data-machine="'+key+'" data-section="hardware">Hardware &amp; settings</button>'+
+    '<button type="button" data-machine="'+key+'" data-section="troubleshoot">Troubleshoot</button>'+
+    '<button type="button" data-guest-updates="'+key+'">Guest updates</button>'+
     '<button type="button" data-machine="'+key+'" data-section="snapshots">Snapshots</button>'+
     mgButton('Advanced controls','manage-vm',guest.vmid);
 }
@@ -134,7 +137,7 @@ function advancedGuestTable(guests){
 function inventoryRow(g,backup,advanced=false){
   const key=esc(machineKey(g)),name=esc(machineName(g)),node=esc(g.node),id=esc(g.vmid);
   const container=g.type==='lxc',selectable=!g.template&&!container;
-  const icon=container?'box':g.template?'layers':'pc-display-horizontal';
+  const icon=container?'box':g.template?'layers':guestIcon(g);
   const pick=selectable&&!advanced?'<input type="checkbox" aria-label="Select '+name+' on '+node+'" data-machine-key="'+key+'" data-machine-name="'+name+'" '+
     (machineFilters.selected.has(machineKey(g))?'checked':'')+'>':'<span class="bi bi-'+icon+'" aria-hidden="true"></span>';
   const link=selectable&&!advanced?'<button class="machine-link" data-machine="'+key+'"><span class="bi bi-'+icon+'" aria-hidden="true"></span> '+name+'</button>':'<strong>'+name+'</strong>';
@@ -147,7 +150,8 @@ function inventoryRow(g,backup,advanced=false){
     (!advanced&&g.status==='running'?'<button type="button" data-remote="'+key+'" aria-label="Connect to '+name+'" aria-haspopup="dialog">Connect</button>':'')+
     '<details class="machine-menu"><summary aria-label="Manage '+name+'">Manage</summary><div>'+
     (advanced?advancedGuestControls(g.vmid):inventoryControls(g,key))+'</div></details></div>';
-  return '<tr><td class="pick">'+pick+'</td><td class="machine-name">'+link+'<small>'+node+(container?' · CT ':' · VM ')+id+
+  const named=selectable&&!advanced?'<div class="machine-name-row">'+link+guestStar(g)+'</div>':link;
+  return '<tr><td class="pick">'+pick+'</td><td class="machine-name">'+named+'<small>'+node+(container?' · CT ':' · VM ')+id+
     (tags.length?' · '+esc(tags.join(' · ')):'')+'</small>'+info+(backup?backupLabel(backup,g):'')+'</td>'+
     '<td class="machine-state"><span class="pill '+esc(stateLabel)+'">'+esc(stateLabel)+'</span>'+uptime+'</td>'+
     '<td class="capacity">'+guestAllocation(g)+'</td><td class="machine-actions">'+actions+'</td></tr>';
@@ -197,7 +201,8 @@ function updateMachineInventory(){
   for(const button of document.querySelectorAll('[data-machine-status]')){
     const key=button.dataset.machineStatus;
     button.setAttribute('aria-pressed',String(key===status));
-    button.querySelector('span').textContent=sets[key]?.length??(key==='all'?guests.length:guests.filter(g=>g.status===key).length);
+    button.querySelector('span').textContent=key==='favourites'?guests.filter(g=>guestPreference(g).favourite).length:
+      sets[key]?.length??(key==='all'?guests.length:guests.filter(g=>g.status===key).length);
   }
   $('.operation-controls').hidden=!editable;
   $('#check-backups').hidden=!editable;
@@ -218,11 +223,12 @@ function updateMachineInventory(){
     capacity.source=state.resources;
   }
   const shown=visibleGuests(choices,report);
-  const empty=status==='templates'?'No matching templates.':status==='containers'?'No matching containers.':
+  const empty=status==='favourites'?'No matching favourites. Use the star beside a VM name to add it.':
+    status==='templates'?'No matching templates.':status==='containers'?'No matching containers.':
     guests.length?'No machines match these filters.':'No virtual machines discovered.';
   const html=shown.map(g=>inventoryRow(g,report)).join('')||
     '<tr><td colspan="5" class="inventory-empty">'+empty+' '+
-    ((machineFilters.query||report?.filter&&report.filter!=='all'||['running','stopped'].includes(status))?
+    ((machineFilters.query||report?.filter&&report.filter!=='all'||['running','stopped','favourites'].includes(status))?
       '<button id="clear-inventory-filter">Clear filters</button>':status==='containers'?'':'<button data-view="create">Create machine or template</button>')+'</td></tr>';
   if(rows._lastRows!==html){
     const focused=document.activeElement;
@@ -251,7 +257,7 @@ function renderRecentJobs(){
 }
 
 function renderMachines(){
-  const filters=[['all','All VMs'],['running','Running'],['stopped','Stopped'],['templates','Templates'],['containers','Containers']];
+  const filters=[['all','All VMs'],['favourites','Favourites'],['running','Running'],['stopped','Stopped'],['templates','Templates'],['containers','Containers']];
   $('#content').innerHTML=title('Inventory','','<button class="primary" data-view="create"><span class="bi bi-plus-lg" aria-hidden="true"></span> Create machine</button>')+
     `<details id="inventory-capacity" class="panel"><summary></summary>
       <div class="capacity-details"></div></details>
@@ -308,7 +314,7 @@ function renderMachines(){
   $('#machine-rows').onclick=event=>{
     if(!event.target.closest('#clear-inventory-filter'))return;
     machineFilters.query=$('#machine-search').value='';
-    if(['running','stopped'].includes(machineFilters.status))machineFilters.status='all';
+    if(['running','stopped','favourites'].includes(machineFilters.status))machineFilters.status='all';
     if($('#inventory-backups').report)$('#inventory-backups').report.filter=$('#backup-filter').value='all';
     updateMachineInventory();
     $('#machine-search').focus();

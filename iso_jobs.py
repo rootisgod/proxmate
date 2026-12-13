@@ -189,6 +189,8 @@ def confirm(manager, uploads, data):
         if (plan.get('operation') not in ('iso-download','iso-upload','iso-delete','iso-checksum')
                 or plan.get('server_id')!=server_id):
             raise ValueError('Choose a media review for this server.')
+        if plan.get('source')==iso_downloads.SERVER_EVAL and data.get('evaluation_confirmed') is not True:
+            raise ValueError('Confirm Microsoft registration and evaluation-only use before downloading.')
         if plan['dangerous']:
             if data.get('risk_confirmed') is not True or plan['confirmation']!=data.get('confirmation'):
                 raise ValueError('Confirm permanent deletion and type the exact ISO filename.')

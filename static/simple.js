@@ -42,7 +42,8 @@ function renderCreateWorkspace(){
   const templates=state.resources.filter(r=>r.type==='qemu'&&r.template);
   const purposes=[['vm','Virtual machine','pc-display'],['template','Reusable template','layers']];
   $('#content').innerHTML=title('Create machine','Build a working VM or prepare a template for cloning.',
-    '<button data-view="media"><span aria-hidden="true" class="bi bi-disc"></span> ISO library</button>')+
+    '<div class="row-actions"><a href="#labs/blueprints" class="blueprint-link"><span aria-hidden="true" class="bi bi-grid"></span> Lab blueprints</a>'+
+    '<button data-view="media"><span aria-hidden="true" class="bi bi-disc"></span> ISO library</button></div>')+
     '<section class="create-platforms"><div class="create-heading"><h2>Operating system</h2><div class="purpose-switch" role="group" aria-label="Build type">'+
     purposes.map(([id,label,glyph])=>`<button type="button" data-build-purpose="${id}" aria-pressed="${id===buildPurpose}"><span class="bi bi-${glyph}" aria-hidden="true"></span> ${label}</button>`).join('')+
     '</div></div><div class="platform-grid">'+buildPlatforms.map(([id,name,glyph,detail])=>
@@ -61,7 +62,9 @@ function renderCreateWorkspace(){
 }
 
 function simpleRender(){
-  if(view==='home'||view==='machines'){renderMachines();return true}
+  if(view==='home'){renderHome();return true}
+  if(view==='updates'){renderGuestUpdates();return true}
+  if(view==='machines'){renderMachines();return true}
   if(view==='topology'||view==='health'){renderLabInsights(view);return true}
   if(view==='create'){renderCreateWorkspace();return true}
   if(view==='labs'){renderLabsWorkspace();return true}
@@ -86,10 +89,10 @@ function openSimpleMedia(os,node,source,agent_iso){
   return openSimple(os,'vm','',null,{node,source,agent_iso});
 }
 
-async function openSimple(os='windows',purpose='vm',filename='',sourceTemplate=null,mediaChoice=null){
+async function openSimple(os='windows',purpose='vm',filename='',sourceTemplate=null,mediaChoice=null,sizing=null){
   if(!state){view='server';render();return notice('Connect your Proxmox server first.')}
   try{
-    if(!serverInfo.ssh_fingerprint&&!sourceTemplate&&(mediaChoice||!(os==='windows'&&purpose==='vm'&&!filename&&windowsTemplates().length))){
+    if(!serverInfo.ssh_fingerprint&&!sourceTemplate&&(mediaChoice||sizing||!(os==='windows'&&purpose==='vm'&&!filename&&windowsTemplates().length))){
       view='server';render();
       $('.server-advanced').open=true;
       $('#server-form [name=ssh_fingerprint]').focus();
@@ -102,7 +105,7 @@ async function openSimple(os='windows',purpose='vm',filename='',sourceTemplate=n
     if(sourceTemplate&&!simpleOptions.destinations.some(n=>n.node===sourceTemplate.node)){
       return notice('The selected template’s node needs online disk and ISO storage and an available network bridge.');
     }
-    const defaultClone=sourceTemplate||(os==="windows"&&!serverInfo.ssh_fingerprint&&purpose==="vm"?windowsTemplates().find(t=>simpleOptions.destinations.some(n=>n.node===t.node)):null);
+    const defaultClone=sourceTemplate||(!sizing&&os==="windows"&&!serverInfo.ssh_fingerprint&&purpose==="vm"?windowsTemplates().find(t=>simpleOptions.destinations.some(n=>n.node===t.node)):null);
     const desiredNode=mediaChoice?.node||defaultClone?.node;
     const dest=desiredNode?simpleOptions.destinations.find(n=>n.node===desiredNode):simpleOptions.destinations[0];
     if(!dest)throw Error('No eligible build destination. Check online storage and a network bridge on the selected node.');
@@ -123,6 +126,12 @@ async function openSimple(os='windows',purpose='vm',filename='',sourceTemplate=n
     if(mediaChoice){
       Object.assign(simpleDraft,{source_kind:'iso',source:mediaChoice.source});
       if(mediaChoice.agent_iso)Object.assign(simpleDraft,{agent_iso:mediaChoice.agent_iso,agent_manual:true});
+    }
+    if(sizing){
+      const windows=os==='windows', installer=simpleDraft.source_kind==='iso';
+      if(sizing.cores)simpleDraft.cores=sizing.cores;
+      simpleDraft.memory_gb=Math.max(windows?4:installer?3:1,sizing.memory?Math.ceil(sizing.memory/1024):simpleDraft.memory_gb);
+      if(sizing.disk)simpleDraft.disk=Math.max(windows?64:installer?16:8,sizing.disk);
     }
     if(filename)simpleDraft.source='library:'+filename;
     if(os==='windows'&&(mediaChoice||filename))simpleDraft.all_media=!simpleSources().find(s=>s.id===simpleDraft.source)?.windows_label;
@@ -396,6 +405,7 @@ function buildReview(p,windows,withConfirmation=true){
     (p.ssh_key_fingerprints?.length?'<li>Workstation SSH keys'+(p.github_username?' · GitHub account '+esc(p.github_username):'')+
       '<ul>'+p.ssh_key_fingerprints.map(key=>'<li><code>'+esc(key)+'</code></li>').join('')+'</ul></li>':'')+
     p.notes.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></details>'+
+    (withConfirmation?lifetimeReview(p):'')+
     (withConfirmation?wc('confirmed',windows?'Create these machines with the reviewed settings. I am authorised to use this Windows image and accept its licence.':'Create these machines with the reviewed settings.')+
       (p.dangerous?wc('risk_confirmed','I approve '+(risks.length?esc(risks.join(', ')):'the sensitive settings and custom scripts')+'.'):''):'')+'</div>';
 }
@@ -481,6 +491,7 @@ function drawSimple(){
       ws('purpose','Build type',[['vm','Working VM'],['template','Reusable template']],d.purpose)+
       '<div class="machine-name-count">'+wf('name','Machine name',d.name,'text','required maxlength="12" pattern="[A-Za-z][A-Za-z0-9\\-]{0,11}"')+
       (d.purpose==='vm'?wf('count','Quantity',d.count,'number','required min="1" max="20"'):'')+'</div><small id="batch-names" hidden></small>'+
+      lifetimeFields(d)+
       '</section><section aria-labelledby="machine-source"><h3 id="machine-source">Installation source</h3>'+
       (d.os==='windows'?windowsSourceFields(d):
         linuxSourceFields(d,dest))+'</section>';
@@ -522,8 +533,10 @@ function drawSimple(){
     updatePlacementPreview();
     if(fields.count){
       const preview=$('#batch-names');
+      fields.lifetime.onchange=fields.expiry.onchange=()=>updateLifetime(fields,fields.count.valueAsNumber);
       const updateNames=()=>{
         const count=fields.count.valueAsNumber,name=fields.name.value;
+        updateLifetime(fields,count);
         preview.hidden=!(name && fields.count.validity.valid && count>1);
         preview.textContent=preview.hidden?'':name+'-01 … '+name+'-'+String(count).padStart(2,'0');
       };
@@ -543,6 +556,7 @@ function drawSimple(){
     for(const name of changes){const field=$(`#simple-form [name=${name}]`);if(field)field.onchange=async()=>{
       collectSimple();if(name==='purpose'&&d.purpose==='template'){
         d.count=1;if(d.source_kind==='template')d.source_kind='iso';
+        delete d.lifetime;delete d.expiry;
         delete d.ubuntu_password;delete d.ubuntu_password_enabled;
       }
       if(name==='source_kind'&&d.source_kind==='iso'){d.profile=linuxProfiles[d.os];d.memory_gb=Math.max(4,d.memory_gb);d.disk=Math.max(16,d.disk)}
@@ -623,6 +637,10 @@ async function reviewBuild(draft){
   const settings={...draft,packages:enabledPackageText(draft),memory:Number(draft.memory_gb)*1024,tasks:selectedSoftware(draft)};
   delete settings.scriptSteps;
   delete settings.software_section;
+  if(draft.purpose==='vm'&&Number(draft.count)===1&&draft.lifetime){
+    settings.temporary={hours:Number(draft.lifetime),action:draft.expiry||'shutdown'};
+  }
+  for(const key of ['lifetime','expiry','temporary_confirmed','delete_name'])delete settings[key];
   if(settings.build_credential_id){delete settings.password;delete settings.username}
   if(draft.os==='ubuntu'&&draft.source_kind!=='cloud')delete settings.profile;
   if(draft.os!=='ubuntu'||draft.source_kind!=='iso')delete settings.ubuntu_install_source;
@@ -678,7 +696,16 @@ async function advanceBuild(quick=false){
       const fields=$('#simple-form').elements;
       if(!fields.confirmed.checked)throw Error('Confirm the machines and software before creating.');
       $('#simple-fields').inert=true;
-      const result=await api('simple/run',{plan_id:simplePlan.id,confirmed:true,risk_confirmed:!!fields.risk_confirmed?.checked});
+      const confirmation={plan_id:simplePlan.id,confirmed:true,risk_confirmed:!!fields.risk_confirmed?.checked};
+      if(simplePlan.temporary){
+        if(!fields.temporary_confirmed.checked)throw Error('Approve the timer before creating.');
+        confirmation.temporary_confirmed=true;
+        if(simplePlan.temporary.action==='delete'){
+          if(fields.delete_name.value!==simplePlan.machines[0].name)throw Error('Type the exact VM name to approve deletion.');
+          confirmation.delete_name=fields.delete_name.value;
+        }
+      }
+      const result=await api('simple/run',confirmation);
       submittedBuilds(result.jobs);
       if(simpleDraft===draft)$('#simple-dialog').close();
       await refresh();

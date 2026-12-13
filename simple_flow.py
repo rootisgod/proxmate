@@ -17,6 +17,7 @@ import build_credentials
 import media
 import diagnostics
 import guest_review
+import temporary_vms
 from guided_recipes import GuidedRecipes, specification
 from reviews import Reviews
 import operations
@@ -186,6 +187,10 @@ class SimpleFlow:
         count=management.number(d.get('count',1),1,20);purpose=d.get('purpose','vm')
         if purpose not in ('vm','template'): raise ValueError('Choose machines or a template')
         if purpose=='template' and count!=1: raise ValueError('Create one reusable template at a time')
+        lifetime=None
+        if 'temporary' in d:
+            lifetime=temporary_vms.review(d['temporary'],single=(
+                purpose=='vm' and count==1 and selections is None and inventory is None and not reused))
         prefix=d.get('name','')
         if not isinstance(prefix,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9-]{0,11}',prefix) or prefix.endswith('-'):
             raise ValueError('Use a name beginning with a letter, up to 12 letters, numbers or hyphens')
@@ -408,7 +413,10 @@ class SimpleFlow:
         if reused and any(reused[k]!=recipe[k] for k in ('media_identity','template_identity')):
             raise ValueError('The saved installation source changed. Review the new source in the Create wizard.')
         plan['recipe']=recipe
+        if lifetime:
+            plan['temporary']=lifetime
         return plan,dict(machines=[{k:c[k] for k in ('vmid','name','node','memory','cores','disk','storage','bridge')} for c in configs],
+            **({'temporary':lifetime} if lifetime else {}),
             build_login=dict(name=credential['name'],username=credential['username'],shared=bool(saved_id)),
             edition=plan['edition'],purpose=purpose,tasks=[{'name':t['item']['name'],'params':public_params(t),'dangerous':bool(t['item'].get('dangerous'))} for t in selections],dangerous=plan['dangerous'],
             rdp=bool(configs[0].get('windows',{}).get('rdp')),clone_mode=template['mode'] if cloning or linux_clone else None,data_disks=[{k:v for k,v in disk.items() if k in ('size','label','letter')} for disk in configs[0].get('data_disks',[])],
@@ -431,6 +439,8 @@ class SimpleFlow:
     def enqueue(self,d):
         plan=self.m.load_plan(d.get('plan_id'))
         if plan.get('operation')!='simple-build': raise ValueError('Choose a build plan')
+        if plan.get('temporary'):
+            temporary_vms.confirm(plan,d)
         if d.get('confirmed') is not True: raise ValueError('Confirm the listed new machines, software and Windows licensing before creating')
         if plan['dangerous'] and d.get('risk_confirmed') is not True: raise ValueError('Confirm the selected sensitive settings or custom scripts')
         with self.m.db() as con:
@@ -441,6 +451,8 @@ class SimpleFlow:
 
     def queue_build(self,con,plan,plan_key,server_id,*,lab_run_id=None):
         """Insert the reviewed build and login within the caller's write transaction."""
+        if plan.get('temporary') and (lab_run_id or len(plan['configs'])!=1 or plan['purpose']!='vm'):
+            raise ValueError('A lifetime only applies to a single new VM.')
         credential=plan['credential']
         jobs=[]
         reserved_ids,reserved_names=reserved_targets(con,self.m.decode)
@@ -463,6 +475,7 @@ class SimpleFlow:
             execution.update(operation='build '+cfg['name'],config=cfg,edition=plan.get('edition'))
             if 'updated' in credential: execution['build_credential_revision']=credential['updated']
             if plan.get('recipe'): execution['recipe']=plan['recipe']
+            if plan.get('temporary'): execution['temporary']=plan['temporary']
             payload=dict(action='simple',server_id=server_id,plan=execution,name=cfg['name'],node=cfg['node'],vmid=cfg['vmid'])
             if lab_run_id: payload['lab_run_id']=lab_run_id
             con.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?)',(ident,'simple','queued',time.time(),time.time(),self.m.encode(payload),'Queued: create, prepare remote access, install software.'))
@@ -494,7 +507,13 @@ class SimpleFlow:
                 result=linux_install.clone(cfg,log)
             else:
                 result=windows_build.specialize(cfg,log) if cfg.get('source_kind')=='template' else operations.execute(cfg,log)
-        self.life.after_provision(cfg,result,job_id,log)
+        if plan.get('temporary',{}).get('action')=='delete':
+            with operations.proxmox_session() as client:
+                current=client.call('GET',vm_path(cfg)+'/config')
+            volumes=temporary_vms.allocation(cfg,current)
+            self.life.after_provision(cfg,result,job_id,log,extra={'temporary_disks':volumes})
+        else:
+            self.life.after_provision(cfg,result,job_id,log)
         self.finish_build(plan,log,job_id)
 
     def finish_build(self,plan,log,job_id):
