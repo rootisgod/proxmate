@@ -1,5 +1,7 @@
 # Back up or restore Proxmate
 
+Manual lab test checkmarks are browser-local, deployment-owned preferences. They never reach the dashboard database and are excluded from both backup formats.
+
 ## Specification and implementation plan
 
 Protect the work stored in the dashboard and let an administrator move reusable definitions to another cluster. Both operations belong under **Resources → Backup & restore** and must work on a new dashboard before its first connection.

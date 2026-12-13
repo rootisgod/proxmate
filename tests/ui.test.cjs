@@ -19,6 +19,41 @@ test('Help is above API documentation and its topic and workspace links resolve'
   }finally{dashboard.window.close();help.window.close()}
 });
 
+test('manual lab tests link to real screens and save only local checkmarks',()=>{
+  const help=new JSDOM(fs.readFileSync('static/help.html','utf8'));
+  const dashboard=new JSDOM(fs.readFileSync('static/index.html','utf8'));
+  const {window:w}=new JSDOM(fs.readFileSync('static/manual-tests.html','utf8'),{
+    url:'https://dashboard.test/static/manual-tests.html',runScripts:'outside-only'
+  });
+  try{
+    const doc=w.document;
+    assert.ok(help.window.document.querySelector('a[href="'+w.location.pathname+'"]'));
+    for(const link of doc.querySelectorAll('a[href^="/#"]')){
+      assert.ok(dashboard.window.document.querySelector('#workspace-nav [data-view="'+link.hash.slice(1)+'"]'));
+      assert.equal(link.target,'_blank');
+    }
+    assert.equal(doc.querySelectorAll('.result input').length,8);
+    assert.equal(doc.querySelectorAll('#edge input').length,10);
+    const ids=[...doc.querySelectorAll('input')].map(box=>box.id);
+    assert.equal(new Set(ids).size,ids.length);
+    const key='proxmate.manual-tests.v1';
+    w.localStorage.setItem(key,JSON.stringify([ids[0]]));
+    w.eval(fs.readFileSync('static/manual-tests.js','utf8'));
+    const progress=doc.querySelector('progress');
+    assert.equal(progress.value,1);
+    assert.equal(doc.querySelector('#resume').hash,'#'+ids[1]);
+    doc.getElementById(ids[1]).click();
+    assert.deepEqual(JSON.parse(w.localStorage.getItem(key)),ids.slice(0,2));
+    w.confirm=()=>false;
+    doc.querySelector('#reset').click();
+    assert.equal(progress.value,2);
+    w.confirm=()=>true;
+    doc.querySelector('#reset').click();
+    assert.equal(progress.value,0);
+    assert.equal(w.localStorage.getItem(key),null);
+  }finally{w.close();help.window.close();dashboard.window.close()}
+});
+
 test('the API reference links to each topic in reading order and tracks the selected section',()=>{
   const {window:w}=new JSDOM(fs.readFileSync('static/api.html','utf8'),{
     url:'https://dashboard.test/api/docs#domain-labs',runScripts:'outside-only'

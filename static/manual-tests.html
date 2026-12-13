@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Manual lab tests · Proxmate Help</title>
+  <link rel="icon" type="image/svg+xml" href="/static/proxmate.svg">
+  <script src="/static/theme.js"></script>
+  <script defer src="/static/help.js"></script>
+  <script defer src="/static/manual-tests.js"></script>
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/help.css">
+  <link rel="stylesheet" href="/static/manual-tests.css">
+</head>
+<body>
+<a class="skip" href="#tests">Skip to tests</a>
+<header class="guide-bar"><div class="guide-width">
+  <span class="guide-brand"><span class="brand-mark" aria-hidden="true"></span>Proxmate</span>
+  <nav aria-label="Proxmate"><a href="/help">Help</a><a href="/#machines" target="_blank" rel="noopener">Dashboard <span aria-hidden="true">↗</span></a></nav>
+</div></header>
+<main class="guide-width">
+  <header class="guide-intro">
+    <h1>Manual lab tests</h1>
+    <p>Try the first three tests for a quick tour, or start with the <a href="#domain">Windows domain lab</a>. Use disposable VMs on an isolated network.</p>
+    <p>Links marked ↗ open a new tab. Review and approve changes there. Ticking a box here only records your progress.</p>
+  </header>
+  <div class="guide-layout">
+    <nav class="guide-index" aria-label="Test checklist">
+      <div id="tracker" hidden>
+        <strong id="total" role="status"></strong>
+        <progress aria-labelledby="total"></progress>
+        <a id="resume" href="#windows">Start testing</a>
+      </div>
+      <details open>
+        <summary>Jump to a test</summary>
+        <ul>
+          <li><a href="#windows">1. Windows Server</a></li>
+          <li><a href="#linux">2. Ubuntu with SSH</a></li>
+          <li><a href="#scripts">3. Scripts on an existing VM</a></li>
+          <li><a href="#domain">4. Windows domain lab</a></li>
+          <li><a href="#template">5. Template and clones</a></li>
+          <li><a href="#bulk">6. Bulk automation</a></li>
+          <li><a href="#recovery">7. Backup and recovery</a></li>
+          <li><a href="#portable">8. Export and recreate a lab</a></li>
+          <li><a href="#edge">Failure and retry checks</a></li>
+        </ul>
+      </details>
+      <div id="controls" hidden>
+        <small id="save-state">Saved in this browser only.</small>
+        <button type="button" id="reset">Reset checklist</button>
+      </div>
+    </nav>
+    <div class="guide-list" id="tests" tabindex="-1">
+      <div class="resources">
+        <a href="/#media" target="_blank" rel="noopener">Check ISOs <span aria-hidden="true">↗</span></a> <a href="/#credentials" target="_blank" rel="noopener">Credentials <span aria-hidden="true">↗</span></a> <a href="/#scripts" target="_blank" rel="noopener">Script library <span aria-hidden="true">↗</span></a> <a href="/#jobs" target="_blank" rel="noopener">Activity <span aria-hidden="true">↗</span></a>
+      </div>
+      <details class="catalog">
+        <summary>What else can I test?</summary>
+        <p><strong>Windows.</strong> Try Chocolatey packages, Server roles, Remote Desktop, Windows Update policies, updates, firewall settings, services, folders and version reports. You can promote a controller, join a domain or prepare the desktop join helper.</p>
+        <p><strong>Linux.</strong> Try Ubuntu, Debian or Rocky Linux. Install and update packages, manage services, create a shared directory or record the system release. The PowerShell report requires <code>pwsh</code>.</p>
+        <p><strong>Automation.</strong> Run Ansible tasks, PowerShell or Linux shell scripts once, or save reusable scripts with inputs. Explore VM groups, schedules, lab power controls and portable dashboard backups in <a href="/help" target="_blank" rel="noopener">Help ↗</a>.</p>
+      </details>
+      <article id="windows">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#create"></use></svg>
+          <h2>1. Windows Server</h2>
+          <a href="/#create" target="_blank" rel="noopener">Create machine <span aria-hidden="true">↗</span></a>
+        </header>
+        <p>You’ll need a Windows Server ISO, the VirtIO guest tools ISO and internet access from the VM.</p>
+        <ol>
+          <li><label><input type="checkbox" id="windows-1"><span>Choose <strong>Virtual machine → Windows Server</strong>. Name it <code>WIN-TEST01</code>, set the Administrator login and pick an edition with Desktop Experience.</span></label></li>
+          <li><label><input type="checkbox" id="windows-2"><span>In <strong>Software &amp; scripts → Packages</strong>, tick <strong>Set up Chocolatey</strong>. Enter <code>7zip, git, notepadplusplus</code>.</span></label></li>
+          <li><label><input type="checkbox" id="windows-3"><span>Tick <strong>Enable Remote Desktop</strong> for the private lab network. Add the script <strong>Create a tools folder</strong> and set Folder name to <code>OpsTools</code>.</span></label></li>
+          <li><label><input type="checkbox" id="windows-4"><span>Choose <strong>Review build</strong>. Check the network, VM ID and software, then confirm and choose <strong>Create 1 machine</strong>. Follow the job in Activity.</span></label></li>
+          <li><label><input type="checkbox" id="windows-5"><span>Connect by Remote Desktop from the lab network and run these commands in PowerShell.</span></label></li>
+        </ol>
+        <pre><code>hostname
+choco list
+Test-Path C:\OpsTools</code></pre>
+        <div class="result"><label><input type="checkbox" id="windows-pass"><span><strong>Pass if</strong> you signed in to WIN-TEST01, Chocolatey lists all three packages and the folder check returns True.</span></label></div>
+      </article>
+      <article id="linux">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#create"></use></svg>
+          <h2>2. Ubuntu with SSH</h2>
+          <a href="/#create" target="_blank" rel="noopener">Create machine <span aria-hidden="true">↗</span></a>
+        </header>
+        <p>Use an Ubuntu Server 24.04 LTS live-server ISO and a network with access to Ubuntu package mirrors.</p>
+        <ol>
+          <li><label><input type="checkbox" id="linux-1"><span>Choose <strong>Virtual machine → Ubuntu</strong>. Name it <code>linux-test01</code> and select the installer.</span></label></li>
+          <li><label><input type="checkbox" id="linux-2"><span>Set the SSH username and paste your public key in <strong>Guest login</strong>. Keep the private key on your workstation.</span></label></li>
+          <li><label><input type="checkbox" id="linux-3"><span>Under <strong>Software &amp; scripts → Packages</strong>, enter <code>curl, git, htop, nginx</code>. Review the build and create the VM.</span></label></li>
+          <li><label><input type="checkbox" id="linux-4"><span>Once the build succeeds, choose <strong>Copy SSH command</strong> on the machine page. Connect from your workstation and run the checks below.</span></label></li>
+        </ol>
+        <pre><code>hostname
+git --version
+curl --version
+htop --version
+systemctl is-active nginx
+curl -I http://localhost/</code></pre>
+        <div class="result"><label><input type="checkbox" id="linux-pass"><span><strong>Pass if</strong> SSH works, the three utilities report versions, nginx is active and the web server returns HTTP 200.</span></label></div>
+      </article>
+      <article id="scripts">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#run-scripts"></use></svg>
+          <h2>3. Scripts on an existing VM</h2>
+          <a href="/#run-scripts" target="_blank" rel="noopener">Run scripts <span aria-hidden="true">↗</span></a>
+        </header>
+        <p>Use WIN-TEST01 from test 1. Windows needs WinRM and an administrator login.</p>
+        <ol>
+          <li><label><input type="checkbox" id="scripts-1"><span>Select only <code>WIN-TEST01</code> and choose <strong>Choose scripts</strong>. Confirm the saved login or supply one.</span></label></li>
+          <li><label><input type="checkbox" id="scripts-2"><span>Add <strong>Create a tools folder</strong> with <code>SecondFolder</code>, then <strong>Write a Windows version report</strong>.</span></label></li>
+          <li><label><input type="checkbox" id="scripts-3"><span>Add <strong>Install a Windows Server feature (restart if needed)</strong> with <code>Web-Server</code>. Choose <strong>Review run</strong>, check the step order and approve.</span></label></li>
+          <li><label><input type="checkbox" id="scripts-4"><span>Check Activity and run the same three steps again. Verify the results in PowerShell after both runs.</span></label></li>
+        </ol>
+        <pre><code>Test-Path C:\SecondFolder
+Get-Content C:\ProgramData\lab-system.json
+Get-WindowsFeature Web-Server
+Get-Service W3SVC</code></pre>
+        <div class="result"><label><input type="checkbox" id="scripts-pass"><span><strong>Pass if</strong> both runs succeed. The folder exists, the report names WIN-TEST01, IIS is installed and W3SVC is running.</span></label></div>
+      </article>
+      <article id="domain">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#labs"></use></svg>
+          <h2>4. Windows domain lab</h2>
+          <a href="/#labs" target="_blank" rel="noopener">Labs <span aria-hidden="true">↗</span></a>
+        </header>
+        <p>Use a fresh, isolated network with a stable DC01 address. A DHCP reservation works. Allow room for two Windows servers.</p>
+        <ol>
+          <li><label><input type="checkbox" id="domain-1"><span>Choose <strong>Windows domain lab</strong>. Enter <code>Acme Test Lab</code>, forest <code>acme.test</code>, controller <code>DC01</code> and member <code>APP01</code>.</span></label></li>
+          <li><label><input type="checkbox" id="domain-2"><span>Select <strong>Join automatically</strong>. Enter the short name of an account with join rights. It must exist in the new forest before APP01 joins. Proxmate does not create a dedicated join account. You can provision one in a controller step.</span></label></li>
+          <li><label><input type="checkbox" id="domain-3"><span>On DC01, add <strong>Create a tools folder</strong> with <code>AdminTools</code>, then <strong>Write a Windows version report</strong>.</span></label></li>
+          <li><label><input type="checkbox" id="domain-4"><span>On APP01, add <strong>Install Chocolatey</strong>, then <strong>Install a Chocolatey package</strong> with <code>7zip</code>. Add the Windows feature <code>Web-Server</code> and create the folder <code>ApplicationData</code> using the tools folder script.</span></label></li>
+          <li><label><input type="checkbox" id="domain-5"><span>Choose <strong>Save &amp; set up</strong>. Select Windows Server with Desktop Experience and the guest tools. Use the built-in Administrator for promotion. Supply a separate recovery (DSRM) password and the join account password.</span></label></li>
+          <li><label><input type="checkbox" id="domain-6"><span>Choose <strong>Use DC01 for DNS</strong> on the single-adapter member. This persists on APP01. Review both machines and scripts, approve and choose <strong>Deploy lab</strong>.</span></label></li>
+          <li><label><input type="checkbox" id="domain-7"><span>In <strong>Deployments → View deployment</strong>, check that DC01 finishes before APP01 starts. On DC01, verify the folder and report, then find APP01 in Active Directory Users and Computers.</span></label></li>
+          <li><label><input type="checkbox" id="domain-8"><span>After the member restarts, run these checks in elevated PowerShell on APP01.</span></label></li>
+        </ol>
+        <pre><code>(Get-CimInstance Win32_ComputerSystem).Domain
+Test-ComputerSecureChannel
+choco list
+Get-WindowsFeature Web-Server
+Test-Path C:\ApplicationData</code></pre>
+        <div class="result"><label><input type="checkbox" id="domain-pass"><span><strong>Pass if</strong> APP01 reports acme.test and True for its secure channel. Both machines have their expected folders, and APP01 has 7-Zip and IIS.</span></label></div>
+        <p><a href="/help#domain-lab" target="_blank" rel="noopener">Prefer to finish the join manually? Follow the desktop helper guide ↗</a></p>
+      </article>
+      <article id="template">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#machines"></use></svg>
+          <h2>5. Template and clones</h2>
+          <a href="/#create" target="_blank" rel="noopener">Create machine <span aria-hidden="true">↗</span></a>
+        </header>
+        <p>Use a fresh standalone Windows installation. Keep domain roles and machine-specific settings out of the base.</p>
+        <ol>
+          <li><label><input type="checkbox" id="template-1"><span>Select <strong>Reusable template → Windows Server</strong>. Name it <code>WIN-BASE</code>, choose the installer, edition and login, and install 7-Zip through Chocolatey.</span></label></li>
+          <li><label><input type="checkbox" id="template-2"><span>Review and choose <strong>Create 1 template</strong>. Wait for Sysprep, shutdown and template conversion to finish.</span></label></li>
+          <li><label><input type="checkbox" id="template-3"><span>In Inventory <strong>→ Templates</strong>, choose <strong>Clone template</strong> on WIN-BASE. Select <strong>Full copy</strong>, name it <code>WIN-CLONE01</code> and set the Administrator login.</span></label></li>
+          <li><label><input type="checkbox" id="template-4"><span>Add <strong>Create a tools folder</strong> with <code>CloneOne</code>. Review and create. Repeat from the base for <code>WIN-CLONE02</code> with <code>CloneTwo</code>.</span></label></li>
+          <li><label><input type="checkbox" id="template-5"><span>Run the checks on each clone and compare the results.</span></label></li>
+        </ol>
+        <pre><code>hostname
+Test-Path 'C:\Program Files\7-Zip\7z.exe'
+Test-Path C:\CloneOne
+Test-Path C:\CloneTwo</code></pre>
+        <div class="result"><label><input type="checkbox" id="template-pass"><span><strong>Pass if</strong> the base remains a template. Both clones have unique names and 7-Zip. Each has only its own test folder.</span></label></div>
+        <p><a href="/#machines" target="_blank" rel="noopener">Open Inventory <span aria-hidden="true">↗</span></a></p>
+      </article>
+      <article id="bulk">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#run-scripts"></use></svg>
+          <h2>6. Bulk automation</h2>
+          <a href="/#run-scripts" target="_blank" rel="noopener">Run scripts <span aria-hidden="true">↗</span></a>
+        </header>
+        <p>Use the two running Windows clones from test 5. All targets in a run must use the same platform.</p>
+        <ol>
+          <li><label><input type="checkbox" id="bulk-1"><span>Select <code>WIN-CLONE01</code> and <code>WIN-CLONE02</code>. Clear the search and use <strong>Show → Selected</strong> to check that only these two VMs are selected.</span></label></li>
+          <li><label><input type="checkbox" id="bulk-2"><span>Choose <strong>Choose scripts</strong>. Add <strong>Create a tools folder</strong> with <code>BulkTest</code>, then <strong>Write a Windows version report</strong>.</span></label></li>
+          <li><label><input type="checkbox" id="bulk-3"><span>Check each login, review both target IDs and approve. Inspect the result for each VM in Activity. Run these commands on each clone.</span></label></li>
+        </ol>
+        <pre><code>Test-Path C:\BulkTest
+Get-Content C:\ProgramData\lab-system.json</code></pre>
+        <div class="result"><label><input type="checkbox" id="bulk-pass"><span><strong>Pass if</strong> both results succeed independently. The folder exists on each clone and each report names the correct machine.</span></label></div>
+      </article>
+      <article id="recovery">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#dashboard-backup"></use></svg>
+          <h2>7. Backup and recovery</h2>
+          <a href="/#machines" target="_blank" rel="noopener">Inventory <span aria-hidden="true">↗</span></a>
+        </header>
+        <p>Use linux-test01 from test 2, backup storage and enough free space for a separate VM. Check that the guest agent works before choosing an automated boot test.</p>
+        <ol>
+          <li><label><input type="checkbox" id="recovery-1"><span>On the original VM run <code>echo proxmate-check &gt; ~/restore-check.txt</code>. Make sure you can also sign in through the console while offline.</span></label></li>
+          <li><label><input type="checkbox" id="recovery-2"><span>In <strong>Inventory → Manage → Back up…</strong>, choose storage, review the VM and queue the backup. Wait for success in Activity. Confirm the archive timestamp and source ID.</span></label></li>
+          <li><label><input type="checkbox" id="recovery-3"><span>Open Backup recovery under More tools. Select that archive and choose <strong>Restore / test</strong>. Use a free VM ID, name <code>restore-test</code> and keep all network interfaces disconnected.</span></label></li>
+          <li><label><input type="checkbox" id="recovery-4"><span>Select the boot test if the QEMU Guest Agent works. Review the destination and approve. A successful automated test shuts down the restored copy and retains it.</span></label></li>
+          <li><label><input type="checkbox" id="recovery-5"><span>Start the isolated copy if necessary. Sign in via its console as the original user, run the command below, then shut down the copy.</span></label></li>
+        </ol>
+        <pre><code>cat ~/restore-check.txt</code></pre>
+        <div class="result"><label><input type="checkbox" id="recovery-pass"><span><strong>Pass if</strong> the copy boots and prints proxmate-check. The original VM is unchanged. Account for the retained copy and its disk space.</span></label></div>
+        <p><a href="/#recovery" target="_blank" rel="noopener">Open Backup recovery <span aria-hidden="true">↗</span></a></p>
+      </article>
+      <article id="portable">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#labs"></use></svg>
+          <h2>8. Export and recreate a lab</h2>
+          <a href="/#labs" target="_blank" rel="noopener">Labs <span aria-hidden="true">↗</span></a>
+        </header>
+        <p>Use the saved Acme pack from test 4. Prepare a second isolated network so identical domain names and addresses cannot interfere with the original lab.</p>
+        <ol>
+          <li><label><input type="checkbox" id="portable-1"><span>In <strong>Saved packs</strong>, choose <strong>Download ZIP</strong> for Acme Test Lab. Keep the archive private and check any custom scripts for embedded secrets.</span></label></li>
+          <li><label><input type="checkbox" id="portable-2"><span>Choose <strong>Import ZIP</strong> on the receiving dashboard. Review the two roles, dependencies, software inputs and script order before deploying.</span></label></li>
+          <li><label><input type="checkbox" id="portable-3"><span>Choose <strong>Set up lab</strong>. Supply local media, fresh credentials, new VM IDs and the isolated network. Check controller DNS and the join account as in test 4.</span></label></li>
+          <li><label><input type="checkbox" id="portable-4"><span>Review the destination, then deploy. Follow both jobs in Deployments. Repeat the domain checks from test 4 on the new machines.</span></label></li>
+        </ol>
+        <div class="result"><label><input type="checkbox" id="portable-pass"><span><strong>Pass if</strong> the new lab works independently with the same scripts and order, and the original machines are untouched.</span></label></div>
+      </article>
+      <article id="edge">
+        <h2>Failure and retry checks</h2>
+        <p>Tick each check when you see the expected behaviour. If something goes wrong, keep the job ID and the exact error, with secrets removed.</p>
+        <ol>
+          <li><label><input type="checkbox" id="edge-1"><span><strong>Incorrect login.</strong> Try one incorrect login on a disposable guest. Check for a useful error, correct the login and retry. Avoid repeated attempts that could lock the account.</span></label></li>
+          <li><label><input type="checkbox" id="edge-2"><span><strong>Duplicate name.</strong> Give two roles the same machine name in lab setup. Check that the clash is flagged before deployment.</span></label></li>
+          <li><label><input type="checkbox" id="edge-3"><span><strong>Missing media.</strong> Open setup on a node without the required installer. Check that the wizard explains what is missing.</span></label></li>
+          <li><label><input type="checkbox" id="edge-4"><span><strong>Invalid YAML.</strong> Paste <code>- name: [</code> into a one-off Ansible task. Look for a validation error before execution.</span></label></li>
+          <li><label><input type="checkbox" id="edge-5"><span><strong>Unknown package.</strong> Request a nonexistent Chocolatey package on a disposable guest. Check that Activity identifies the failed package step.</span></label></li>
+          <li><label><input type="checkbox" id="edge-6"><span><strong>Incorrect DNS.</strong> In a separate test lab, try joining with network DNS that cannot resolve the forest. Look for a DNS error, then correct the member DNS before retrying.</span></label></li>
+          <li><label><input type="checkbox" id="edge-7"><span><strong>Refresh during a build.</strong> Reload while a job is running. Find the same job in Activity and check that it continues without a duplicate.</span></label></li>
+          <li><label><input type="checkbox" id="edge-8"><span><strong>Reopen the dashboard.</strong> Close the tab and return. Check that saved packs and job history are still present.</span></label></li>
+          <li><label><input type="checkbox" id="edge-9"><span><strong>Cancel at review.</strong> Close a machine wizard at review without approval. Check that no job or VM was created.</span></label></li>
+          <li><label><input type="checkbox" id="edge-10"><span><strong>Repeat a script.</strong> Run the same folder creation task twice. Expect one folder and two successful jobs.</span></label></li>
+        </ol>
+      </article>
+      <p>When finished, review the VMs, templates, retained restores and archives you created. Resetting this checklist leaves your lab untouched.</p>
+    </div>
+  </div>
+</main>
+</body>
+</html>

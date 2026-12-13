@@ -15,16 +15,13 @@ function highlightTopic() {
 highlightTopic();
 window.addEventListener('hashchange', highlightTopic);
 
-const copyTask = document.querySelector('#copy-task');
-if (copyTask) {
-  copyTask.parentElement.hidden = false;
-  copyTask.addEventListener('click', async () => {
-    const example = document.querySelector('#member-join-example');
-    const status = document.querySelector('#copy-status');
+function enableCopy(button, example, status) {
+  button.parentElement.hidden = false;
+  button.addEventListener('click', async () => {
     if (navigator.clipboard) {
       try {
         await navigator.clipboard.writeText(example.textContent);
-        status.textContent = 'Task copied.';
+        status.textContent = 'Copied.';
         return;
       } catch { /* A LAN dashboard or browser permissions may require manual copying. */ }
     }
@@ -33,6 +30,22 @@ if (copyTask) {
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-    status.textContent = 'Task selected. Use your device’s Copy action.';
+    status.textContent = 'Selected. Use your device’s Copy action.';
   });
+}
+
+const copyTask = document.querySelector('#copy-task');
+if (copyTask) enableCopy(copyTask, document.querySelector('#member-join-example'), document.querySelector('#copy-status'));
+
+for (const block of document.querySelectorAll('#tests pre')) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Copy commands';
+  const feedback = document.createElement('span');
+  feedback.setAttribute('role', 'status');
+  const row = document.createElement('div');
+  row.className = 'copy-task';
+  row.append(button, feedback);
+  block.after(row);
+  enableCopy(button, block, feedback);
 }
