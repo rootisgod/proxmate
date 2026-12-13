@@ -85,6 +85,11 @@
     <button id="logout"><span class="bi bi-box-arrow-right" aria-hidden="true"></span>Sign out</button>
   </div>
 </aside>
+<dialog id="connect-menu" aria-labelledby="connect-title">
+  <form method="dialog" class="modal-head"><h2 id="connect-title">Connect</h2><button>Close</button></form>
+  <p id="connect-status" role="status"></p>
+  <div id="connect-options"></div>
+</dialog>
 <dialog id="release-dialog" aria-labelledby="release-title"><form method="dialog">
   <div class="modal-head"><h2 id="release-title">Proxmate updates</h2><button aria-label="Close">Close</button></div>
   <p>Installed version <strong>{{ 'Source build' if installed_version == 'source' else installed_version }}</strong></p>

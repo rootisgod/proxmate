@@ -128,8 +128,14 @@
 }
 .machine-actions .row-actions > button:hover { background:var(--raised); border-color:var(--button-line); color:var(--accent); }
 .machine-actions [data-simple] .bi { margin-right:4px; color:var(--muted); }
-.inventory .machine-actions [data-refresh-connection] { color:var(--muted); padding:6px 8px; font-size:15px; }
-.inventory [data-refresh-connection] span+span { display:none; }
+.inventory .machine-actions [data-remote] { color:var(--accent); }
+#connect-menu { width:min(430px,94vw); overflow-wrap:anywhere; }
+#connect-status { margin:12px 0 18px; color:var(--muted); }
+#connect-options { display:grid; gap:9px; }
+#connect-options :is(a,button) { display:flex; justify-content:center; align-items:center; gap:8px; padding:11px; font-weight:600; border-radius:9px; }
+#connect-options a.primary { color:var(--on-action); background:var(--action); text-decoration:none; }
+#connect-options a.primary:hover { background:var(--action-hover); }
+#machine-remote { display:inline-flex; gap:6px; flex-wrap:wrap; }
 .machine-actions .machine-menu summary { border-color:var(--button-line); background:var(--raised); }
 .inventory-empty { height:120px; color:var(--muted); text-align:center; }
 
@@ -205,7 +211,7 @@
   }
   .machine-actions .row-actions > button,.machine-actions summary { min-height:38px; }
   .machine-actions .row-actions > button { grid-area:1 / 1; position:relative; z-index:1; }
-  .machine-actions .row-actions > [data-refresh-connection] { grid-column:2; }
+  .machine-actions .row-actions > [data-remote] { grid-column:2; }
   .machine-actions .row-actions .machine-menu { grid-area:1 / 1 / 2 / -1; }
   .machine-actions .machine-menu summary {
     display:flex; align-items:center; justify-content:center; width:fit-content; margin-left:auto; padding-inline:10px;
@@ -247,6 +253,8 @@
   .inventory-sort { max-width:none; flex:1 1 100%; }
   .inventory-sort span { display:block; }
   .inventory .machine-actions [data-simple] .bi { display:none; }
+  .inventory .machine-actions .row-actions { gap:2px; }
+  .inventory .machine-actions .row-actions > button,.inventory .machine-actions .machine-menu summary { padding-inline:4px; font-size:12px; }
   .inventory-filters button { font-size:12px; gap:4px; }
   #inventory-capacity summary { padding-inline:9px; gap:6px; }
 }

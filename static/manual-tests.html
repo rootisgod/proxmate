@@ -73,7 +73,7 @@
           <li><label><input type="checkbox" id="windows-2"><span>In <strong>Software &amp; scripts → Packages</strong>, tick <strong>Set up Chocolatey</strong>. Enter <code>7zip, git, notepadplusplus</code>.</span></label></li>
           <li><label><input type="checkbox" id="windows-3"><span>Tick <strong>Enable Remote Desktop</strong> for the private lab network. Add the script <strong>Create a tools folder</strong> and set Folder name to <code>OpsTools</code>.</span></label></li>
           <li><label><input type="checkbox" id="windows-4"><span>Choose <strong>Review build</strong>. Check the network, VM ID and software, then confirm and choose <strong>Create 1 machine</strong>. Follow the job in Activity.</span></label></li>
-          <li><label><input type="checkbox" id="windows-5"><span>Connect by Remote Desktop from the lab network and run these commands in PowerShell.</span></label></li>
+          <li><label><input type="checkbox" id="windows-5"><span>In <strong>Inventory → Connect</strong>, choose <strong>Open desktop in browser</strong>. Sign in to WIN-TEST01 and run these commands in PowerShell.</span></label></li>
         </ol>
         <pre><code>hostname
 choco list
@@ -91,7 +91,7 @@ Test-Path C:\OpsTools</code></pre>
           <li><label><input type="checkbox" id="linux-1"><span>Choose <strong>Virtual machine → Ubuntu</strong>. Name it <code>linux-test01</code> and select the installer.</span></label></li>
           <li><label><input type="checkbox" id="linux-2"><span>Set the SSH username and paste your public key in <strong>Guest login</strong>. Keep the private key on your workstation.</span></label></li>
           <li><label><input type="checkbox" id="linux-3"><span>Under <strong>Software &amp; scripts → Packages</strong>, enter <code>curl, git, htop, nginx</code>. Review the build and create the VM.</span></label></li>
-          <li><label><input type="checkbox" id="linux-4"><span>Once the build succeeds, choose <strong>Copy SSH command</strong> on the machine page. Connect from your workstation and run the checks below.</span></label></li>
+          <li><label><input type="checkbox" id="linux-4"><span>Choose <strong>Inventory → Connect → Open SSH terminal</strong> and use the verified login. Also try <strong>Copy SSH command</strong> with your workstation key. Run the checks below.</span></label></li>
         </ol>
         <pre><code>hostname
 git --version

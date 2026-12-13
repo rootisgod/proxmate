@@ -2380,6 +2380,79 @@ test('typed library inputs round trip from editor to the operations review',asyn
   }finally{f.close()}
 });
 
+test('a gateway reachability error points to the reported guest port and firewall',async()=>{
+  const {outputFiles}=await require('esbuild').build({
+    entryPoints:['editor/remote.mjs'],bundle:true,format:'iife',write:false
+  });
+  const {window:w}=new JSDOM(fs.readFileSync('static/remote.html','utf8'),{
+    url:'http://lab.test/static/remote.html#kind=rdp&identity=current&vmid=201&node=pve&server=test',
+    runScripts:'outside-only',pretendToBeVisual:true
+  });
+  try{
+    w.TextDecoder=TextDecoder;
+    w.HTMLCanvasElement.prototype.getContext=()=>({save(){},restore(){},setTransform(){},drawImage(){}});
+    const calls=[];
+    w.fetch=async (path,options)=>{
+      if(path==='/api/session')return Response.json({csrf:'demo'});
+      if(path==='/api/simple/machine')return Response.json({identity:'current',status:'running',platform:'windows',logins:[]});
+      calls.push([path,JSON.parse(options.body)]);
+      if(path==='/remote/open')return Response.json({channel:'demo',host:'192.0.2.20',port:3391});
+      if(path==='/remote/read')return new Response('5.error,11.Unreachable,3.519;');
+      return new Response(null,{status:204});
+    };
+    w.eval(outputFiles[0].text);
+    await new Promise(resolve=>setImmediate(resolve));
+    const doc=w.document;
+    assert.deepEqual(calls,[['/remote/prepare',{kind:'rdp',identity:'current',node:'pve',vmid:201}]]);
+    doc.querySelector('#user').value='tester';
+    doc.querySelector('#password').value='example';
+    doc.querySelector('#start').click();
+    await new Promise(resolve=>setImmediate(resolve));
+    const error=doc.querySelector('#error').textContent;
+    assert.match(error,/192\.0\.2\.20.*3391.*firewall/i);
+    assert.doesNotMatch(error,/certificate/i);
+    assert.equal(doc.querySelector('#password').value,'');
+  }finally{w.close()}
+});
+
+test('Inventory Connect checks each running VM and opens a browser tab without guest credentials',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,original=w.fetch;
+  let kind='rdp';
+  w.fetch=async(url,opts)=>{
+    if(url==='/api/simple/machine')return {ok:true,json:async()=>({name:'Test VM',status:'running',identity:'current',addresses:[{host:'192.0.2.20'}]})};
+    if(url==='/api/simple/machine/remote-access'){
+      assert.deepEqual(JSON.parse(opts.body),{node:'pve',vmid:201,identity:'current'});
+      return {ok:true,json:async()=>({kind,host:'192.0.2.20',port:kind==='rdp'?3391:22})};
+    }
+    return original(url,opts);
+  };
+  try{
+    for(kind of ['rdp','ssh',null]){
+      doc.querySelector('[data-remote="pve:201"]').click();await f.settle();
+      const menu=doc.querySelector('#connect-menu'),link=menu.querySelector('a.primary');
+      assert.equal(menu.open,true);
+      assert.ok(menu.querySelector('a[href*="console=kvm"]'));
+      if(kind){
+        assert.equal(link.target,'_blank');
+        assert.equal(link.pathname,'/static/remote.html');
+        assert.deepEqual(Object.fromEntries(new URLSearchParams(link.hash.slice(1))),{
+          server:'selected-server',node:'pve',vmid:'201',identity:'current',kind});
+        assert.equal(menu.querySelector('#connect-options button').textContent,kind==='rdp'?'Download RDP file':'Copy SSH command');
+        const slot=doc.createElement('span');
+        slot.id='machine-remote';
+        doc.body.append(slot);
+        w.machineRemote(kind,{node:'pve',vmid:201,identity:'current'},'selected-server','Test VM');
+        const action=slot.querySelector('a.button-link');
+        assert.equal(action.href,link.href);
+        assert.equal(action.matches('.primary,.console-link'),false);
+        slot.remove();
+      }else assert.equal(link,null);
+      menu.close();
+    }
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
 test('completed build shortcuts resolve the original job again before exporting a connection',async()=>{
   const f=await fixture({},true),{w}=f,doc=w.document;
   try{

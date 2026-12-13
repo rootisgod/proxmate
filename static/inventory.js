@@ -110,7 +110,8 @@ function guestAllocation(guest){
 }
 
 function inventoryControls(guest,key){
-  return powerButton(guest)+'<button type="button" data-backup-vm="'+key+'">Back up…</button>'+
+  return powerButton(guest)+'<button type="button" data-refresh-connection="'+key+'">Refresh connection</button>'+
+    '<button type="button" data-backup-vm="'+key+'">Back up…</button>'+
     mgButton('More VM controls','manage-vm',guest.vmid)+'<button data-machine="'+key+'">Guest connection</button>'+
     mgButton('Snapshots','snapshots',guest.vmid);
 }
@@ -141,8 +142,7 @@ function inventoryRow(g,backup,advanced=false){
   const info=selectable&&g.last_winrm_check?'<small>WinRM login checked '+esc(new Date(g.last_winrm_check*1000).toLocaleDateString())+'</small>':'';
   const actions=container?'<small>Read only</small>':g.template?'<button data-clone-template="'+id+'">Clone template</button>':
     '<div class="row-actions"><button data-simple="apply" data-id="'+id+'" aria-label="Run script on '+name+'"><span class="bi bi-terminal" aria-hidden="true"></span> Run script</button>'+
-    (advanced?'':'<button type="button" data-refresh-connection="'+key+'" title="Refresh connection" aria-label="Refresh connection for '+name+'">'+
-    '<span class="bi bi-arrow-clockwise" aria-hidden="true"></span><span>Refresh connection</span></button>')+
+    (!advanced&&g.status==='running'?'<button type="button" data-remote="'+key+'" aria-label="Connect to '+name+'" aria-haspopup="dialog">Connect</button>':'')+
     '<details class="machine-menu"><summary aria-label="Manage '+name+'">Manage</summary><div>'+
     (advanced?advancedGuestControls(g.vmid):inventoryControls(g,key))+'</div></details></div>';
   return '<tr><td class="pick">'+pick+'</td><td class="machine-name">'+link+'<small>'+node+(container?' · CT ':' · VM ')+id+

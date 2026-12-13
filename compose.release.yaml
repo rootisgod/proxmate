@@ -1,10 +1,23 @@
 name: proxmate
 services:
+  guacd:
+    profiles: [remote]
+    image: guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      interval: 15s
+      timeout: 5s
+      retries: 3
   proxmate:
     image: ${PROXMATE_IMAGE:?Choose a released Proxmate image}
     ports:
       - "${PORT:-8088}:8080"
     environment:
+      GUACD_HOST: guacd
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       APP_PASSWORD_FILE: /run/secrets/app_password
     secrets:
       - app_password

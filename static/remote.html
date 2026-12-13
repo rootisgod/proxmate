@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Connect · Proxmate</title>
+  <link rel="icon" href="/static/proxmate.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/editor-assets/icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/static/remote.css">
+  <script src="/static/theme.js"></script>
+  <script type="module" src="/static/editor-assets/remote.js"></script>
+</head>
+<body>
+<header>
+  <span class="brand-mark" aria-hidden="true"></span>
+  <div class="guest"><strong id="name">Proxmate</strong><small id="state" role="status">Checking session…</small></div>
+  <div id="tools" hidden>
+    <button id="typing" aria-label="Show keyboard"><i class="bi bi-keyboard"></i></button>
+    <button id="cad" title="Send Ctrl+Alt+Delete" aria-label="Send Ctrl+Alt+Delete"><i class="bi bi-shield-lock"></i><span>Ctrl+Alt+Del</span></button>
+    <button id="clip" title="Clipboard" aria-label="Clipboard"><i class="bi bi-clipboard"></i><span>Clipboard</span></button>
+    <button id="full" title="Full screen" aria-label="Full screen"><i class="bi bi-fullscreen"></i><span>Full screen</span></button>
+    <button id="end" title="Disconnect" aria-label="Disconnect"><i class="bi bi-power"></i><span>Disconnect</span></button>
+  </div>
+</header>
+<main>
+  <form id="login">
+    <svg aria-hidden="true" width="54" height="54" fill="none"><use href="/static/workspace-art.svg#machines"></use></svg>
+    <h1>Connect to guest</h1>
+    <p id="address">Checking this machine in Proxmate…</p>
+    <fieldset hidden>
+      <label id="saved-row" hidden><input type="checkbox" id="saved"><span></span></label>
+      <div id="manual">
+        <label for="user">Username</label>
+        <input type="text" id="user" required maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <label for="password">Guest password</label>
+        <input type="password" id="password" required maxlength="4096" autocomplete="off">
+      </div>
+    </fieldset>
+    <p role="alert" id="error"></p>
+    <button class="primary" id="start" hidden>Connect</button>
+    <a href="/#machines" id="back">Back to Inventory</a>
+  </form>
+  <div id="screen" tabindex="0" role="application" aria-label="Remote session" hidden></div>
+</main>
+<dialog aria-labelledby="clipboard-title">
+  <h2 id="clipboard-title">Text clipboard</h2>
+  <p>Copy text inside the guest to see it here. To send text, paste it below and choose <strong>Send to guest</strong>. <span id="paste-tip"></span></p>
+  <textarea rows="7" aria-label="Clipboard text" maxlength="16384" spellcheck="false"></textarea>
+  <div><button id="close">Close</button><button id="send" class="primary">Send to guest</button></div>
+</dialog>
+</body>
+</html>

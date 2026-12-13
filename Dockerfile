@@ -31,6 +31,7 @@ COPY script_library.py windows_setup.py diagnostics.py reviews.py windows_artifa
 COPY debian_build.py rocky_build.py linux_access.py linux_install.py ubuntu_build.py guided_recipes.py task_recovery.py vm_config.py ./
 COPY lab_exchange.py lab_pack.py lab_runs.py lab_domain.py lab_inspection.py lab_power.py lab_sources.py media_library.py build_credentials.py guest_review.py ./
 COPY dashboard_backup.py backup_portable.py backup_coverage.py activity.py ./
+COPY remote_tunnel.py remote_guest.py ./
 COPY LICENSE ./
 COPY windows_domain.yml windows_member.yml ./
 COPY static ./static

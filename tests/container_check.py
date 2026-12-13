@@ -70,6 +70,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert client.get('/static/machine.js').status_code==200
     assert client.post('/api/simple/machine',json={'node':'test','vmid':201},headers=headers).status_code==409
     assert client.get('/static/editor-assets/code.js').status_code==200
+    assert client.get('/static/remote.html').status_code==200
+    assert client.get('/static/editor-assets/remote.js').status_code==200
+    assert client.post('/remote/open',json={}).status_code==403
     examples = [t for t in client.get('/api/manage/tasks').json if t.get('example')]
     assert {'example-win-join', 'example-win-folder', 'example-win-report', 'example-linux-folder',
             'example-linux-report', 'example-linux-shell'} <= {t['id'] for t in examples}

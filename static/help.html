@@ -45,6 +45,7 @@
         <li><a href="#domain-lab">Domain controller and member</a></li>
       </ul></div>
       <div><h2>Maintain machines</h2><ul>
+        <li><a href="#browser-session">RDP and SSH in a tab</a></li>
         <li><a href="#capacity">Check resource use</a></li>
         <li><a href="#backup-coverage">Find and back up VMs</a></li>
         <li><a href="#find-job">Find a job and check the queue</a></li>
@@ -197,6 +198,19 @@
       </section>
       <section class="guide-group" aria-labelledby="maintain-heading">
         <h2 id="maintain-heading"><span class="bi bi-tools" aria-hidden="true"></span>Maintain machines</h2>
+        <article id="browser-session">
+          <h3>How do I open a desktop or terminal in my browser?</h3>
+          <ol>
+            <li>Open <a href="/#machines">Inventory</a> and choose <strong>Connect</strong> on a running VM. The guest agent must report an address. The browser gateway must be able to reach the guest. HTTP works on a trusted home network. HTTPS encrypts sign-in details and session traffic between your browser and Proxmate.</li>
+            <li>Choose <strong>Open desktop in browser</strong> for Windows with Remote Desktop enabled, or <strong>Open SSH terminal</strong> for Linux. Each guest opens in its own tab. Check the machine name before signing in. Proxmate checks the Windows listener and certificate while the form is open. Guest sign-in starts only when you choose <strong>Connect</strong>.</li>
+            <li>Enter the guest username and password, or tick <strong>Use verified login</strong> to use this machine’s saved credentials. For a domain account enter <code>ACME\username</code>. For Linux with key-only access, use a verified key login or <strong>Copy SSH command</strong> for a key on your workstation.</li>
+            <li>Choose <strong>Connect</strong>. Check the computer with <code>hostname</code>. Use <strong>Full screen</strong> for more room or <strong>Ctrl+Alt+Del</strong> on Windows. After disconnecting, choose <strong>Reconnect</strong> to sign in again.</li>
+            <li>To transfer text, open <strong>Clipboard</strong>, paste the text and choose <strong>Send to guest</strong>. Right-click in the SSH terminal or press Ctrl+V in Windows to paste.</li>
+          </ol>
+          <p class="result"><strong>Session limits.</strong> Up to four browser sessions can run at once. Disconnect closes the connection. Sign out inside the guest first if you want to end a Windows login. Signing out of Proxmate closes the browser sessions for that login. Idle sessions expire after 20 minutes without input.</p>
+          <p>If the gateway cannot connect, check the address and TCP port shown in the error. In Windows, check that the Remote Desktop inbound rule allows the gateway on the active network profile. A new VM may use the Public profile while the built-in RDP task opens only Domain and Private.</p>
+          <p>If the browser gateway is unavailable, use <strong>Download RDP file</strong>, <strong>Copy SSH command</strong> or <strong>Open Proxmox console</strong>. Check guest trust errors on the machine page before retrying. Use the console for boot problems or a missing guest agent.</p>
+        </article>
         <article id="capacity">
           <h3>Which guest is using the most memory, and how much room is left?</h3>
           <ol>
@@ -228,7 +242,7 @@
         <article id="repair-connection">
           <h3>How do I recover when a guest changes address or a script fails?</h3>
           <ol>
-            <li>Open the failed job in <a href="/#jobs">Activity</a> and identify the affected VM and step. If the address changed, choose <strong>Refresh connection</strong> in the job when offered, or use the circular arrow beside <strong>Manage</strong> on the VM’s <a href="/#machines">Inventory</a> row.</li>
+            <li>Open the failed job in <a href="/#jobs">Activity</a> and identify the affected VM and step. If the address changed, choose <strong>Refresh connection</strong> in the job when offered, or choose <strong>Manage → Refresh connection</strong> on the VM’s <a href="/#machines">Inventory</a> row.</li>
             <li>Check the addresses reported by the QEMU Guest Agent. Select the current guest address and matching guest login, then choose <strong>Test and save</strong>. If Windows is newly imported, open its machine page and choose <strong>Check WinRM setup</strong> to inspect the listener. Use <strong>Open console</strong> if remote access needs repair.</li>
             <li>Reopen the failed job. When <strong>Review remaining tasks</strong> is offered, check which steps completed and whether the failed step partly changed the guest. Confirm the remaining steps. Otherwise start a fresh <strong>Run scripts</strong> review for just the affected VM and outstanding steps.</li>
           </ol>

@@ -138,7 +138,19 @@ If guest software fails during a build or an Operations run, open its job in **A
 
 **Credentials → Defaults for new machines** pins one optional login per platform. Choose an existing local Administrator credential for Windows or an SSH private-key credential for Linux. Create machine, template clones, saved builds and lab deployments preselect compatible defaults. Choose a separate login in an individual build or clear the platform default to return to a separate login per build. Changes apply to future builds. Editing a shared credential in the library updates the login Proxmate uses for every linked machine. Guest passwords and authorized keys must be rotated inside those machines separately.
 
-For a guided Ubuntu, Debian or Rocky VM, paste your workstation’s **public** SSH key in Machine details if you want to sign in from your own terminal. Proxmate also installs a separate automation key. A successful VM build offers **Open desktop** for RDP-enabled Windows or **Copy SSH command** for Linux in the completion notification. The machine page also offers these actions for running guests. The dashboard checks the guest identity and current address on click. Open the downloaded `.rdp` file with your Remote Desktop client and sign in there. The SSH shortcut uses your local SSH client and keys.
+### Open a desktop or terminal in a tab
+
+From **Inventory**, choose **Connect** on a running VM, then **Open desktop in browser** (Windows) or **Open SSH terminal** (Linux). HTTP works on a trusted home network. Use HTTPS to encrypt sign-in details and session traffic between the browser and Proxmate. Check the machine name, then sign in with a guest account such as `ACME\username` or select **Use verified login** for that machine. A saved private key stays on the server side. For key-only Linux guests, choose a verified SSH key login.
+
+The Windows sign-in tab checks the RDP listener and certificate in the background. Proxmate can reuse that result once within 15 seconds for the same dashboard login, server, VM and address. **Connect** still checks the running VM, current address and chosen login. The gateway verifies the certificate when it connects. No guest login starts until you choose **Connect**.
+
+Each tab has a text clipboard, full screen and **Disconnect**. Windows also has **Ctrl+Alt+Del**. Disconnect leaves a Windows login available for reconnection. Sign out inside Windows to end it. Proxmate allows four simultaneous browser sessions across the dashboard. They expire after 20 minutes without input, on dashboard logout or when switching servers.
+
+For HTTPS access from other devices, put the dashboard behind a TLS reverse proxy that preserves the external Host header. Set `COOKIE_SECURE=true` in the dashboard container environment so Proxmate expects HTTPS origins and issues secure cookies. Keep the HTTP backend port private to the proxy.
+
+The source Compose stack starts the Apache Guacamole gateway (`guacd`) automatically. In a release installation, enable the optional gateway from the installation directory with `docker compose --profile remote up -d guacd`. The image must be available locally or downloadable. Keep port 4822 private to the dashboard Docker network. The gateway needs network access to the guest. Proxmate checks the VM identity, guest-agent address and RDP certificate or SSH host key through verified Proxmox HTTPS or pinned Proxmox SSH. Windows needs Remote Desktop with NLA enabled and Linux needs SSH.
+
+If the guest agent is unavailable, choose **Open Proxmox console**. For a local client choose **Download RDP file** or **Copy SSH command**. Successful guided builds also offer local shortcuts in the completion notification. To use your own SSH key on a guided Ubuntu, Debian or Rocky VM, paste your workstation’s **public** key in Machine details during provisioning. Proxmate installs a separate automation key.
 
 ### Rocky Linux 10
 

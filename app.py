@@ -133,6 +133,9 @@ def headers(response):
         style_sources += f" 'nonce-{g.style_nonce}'"
         response.headers['Cache-Control'] = 'no-store'
     response.headers['Content-Security-Policy'] = f"default-src 'self'; style-src {style_sources}; script-src 'self'; frame-ancestors 'none'"
+    if request.path == '/static/remote.html':
+        response.headers['Content-Security-Policy'] += "; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'"
+        response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith('/api/'):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Request-ID'] = diagnostics.trace.get() or ''
@@ -203,6 +206,7 @@ def current_session(): return jsonify(csrf=session.get('csrf'), authenticated=Tr
 
 @app.post('/api/logout')
 def logout():
+    browser_sessions.logout(session.get('csrf'))
     session.clear()
     return jsonify(ok=True)
 
@@ -526,7 +530,10 @@ server = ServerConnection(db,encode_payload,decode_payload)
 operations.connection_provider = server
 dashboard_backup.register(app, manager, server, admin_password)
 from machine import register as register_machine
-register_machine(app,manager,lifecycle)
+import remote_tunnel
+import remote_guest
+resolve_remote = register_machine(app,manager,lifecycle)
+browser_sessions = remote_tunnel.register(app, server, remote_guest.resolver(manager, resolve_remote))
 winrm_setup.register(app,manager,lifecycle)
 
 # A pin keeps the selected server stable during slow I/O without holding up worker claims.
@@ -641,4 +648,7 @@ if __name__ == '__main__':
     diagnostics.event('service.started',workers=1,http_threads=8)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=scheduler, daemon=True).start()
-    serve(app, host='0.0.0.0', port=int(os.getenv('PORT', '8080')), threads=8)
+    # HTTPS-only deployments terminate TLS at the reverse proxy. Keep Origin checks
+    # on the external scheme without trusting client-supplied forwarding headers.
+    serve(app, host='0.0.0.0', port=int(os.getenv('PORT', '8080')), threads=8,
+          url_scheme='https' if app.config['SESSION_COOKIE_SECURE'] else 'http')

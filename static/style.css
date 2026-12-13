@@ -4,11 +4,12 @@
 body { margin:0; display:flex; }
 button,input,select,textarea { font:inherit; }
 button,a { -webkit-tap-highlight-color:transparent; }
-button {
+button,.button-link {
   cursor:pointer; color:var(--ink); background:var(--raised); border:1px solid var(--button-line);
   border-radius:var(--control-radius); padding:10px 15px; font-weight:550;
 }
-button:where(:enabled):hover { background:var(--surface-hover); border-color:var(--accent-line); }
+.button-link { display:inline-flex; align-items:center; text-decoration:none; }
+button:where(:enabled):hover,.button-link:hover { background:var(--surface-hover); border-color:var(--accent-line); }
 button:disabled { opacity:.54; cursor:default; }
 button.primary,.primary {
   background:var(--action); color:var(--on-action); border-color:var(--action);
@@ -110,7 +111,7 @@ td small { display:block; color:var(--muted); margin-top:5px; }
 .pill.failed,.pill.interrupted { background:var(--danger-soft); color:var(--danger); }
 .empty { padding:35px; text-align:center; color:var(--muted); }
 .row-actions { display:flex; gap:7px; }
-.row-actions button { font-size:12px; padding:6px 10px; }
+.row-actions button,.row-actions .button-link { font-size:12px; padding:6px 10px; }
 .table-wrap { overflow:auto; }
 .table-wrap:focus-visible { outline-offset:2px; }
 .table-empty {

@@ -1,9 +1,67 @@
 let machinePage=null;
 
+function browserLink(kind,target,server,style) {
+  const link=document.createElement('a');
+  link.href='/static/remote.html#'+new URLSearchParams({server,node:target.node,vmid:target.vmid,identity:target.identity,kind});
+  link.target='_blank';
+  link.rel='noopener noreferrer';
+  link.className=style;
+  link.textContent=kind==='rdp'?'Open desktop in browser ↗':'Open SSH terminal ↗';
+  return link;
+}
+
+function guestConsole(target,name){
+  const url=new URL(serverInfo.url);
+  url.search=new URLSearchParams({console:'kvm',novnc:'1',node:target.node,vmid:String(target.vmid),vmname:name});
+  return url.href;
+}
+
+async function connectOptions(guest){
+  const menu=$('#connect-menu'),status=$('#connect-status'),options=$('#connect-options');
+  const server=serverInfo.id,name=machineName(guest),target={node:guest.node,vmid:guest.vmid};
+  const consoleLink=document.createElement('a');
+  consoleLink.textContent='Open Proxmox console ↗';
+  consoleLink.href=guestConsole(target,name);
+  consoleLink.target='_blank';
+  consoleLink.rel='noopener noreferrer';
+  options.replaceChildren(consoleLink);
+  $('#connect-title').textContent='Connect to '+name;
+  status.textContent='Checking guest access…';
+  menu.showModal();
+  const current=()=>menu.open&&consoleLink.isConnected&&server===serverInfo?.id;
+  try{
+    const info=await api('simple/machine',target);
+    if(!current())return;
+    if(info.name&&info.name!==name)throw Error('The machine name changed. Refresh Inventory.');
+    if(!info.identity||info.status!=='running'||!info.addresses.length)
+      throw Error('Check that this VM is running and its guest agent reports an IP address.');
+    target.identity=info.identity;
+    const remote=await api('simple/machine/remote-access',target);
+    if(!current())return;
+    if(!remote.kind)throw Error('The guest is not reporting an available desktop or terminal. Try its console.');
+    status.textContent=[remote.kind.toUpperCase(),remote.host,'Port '+remote.port].join(' · ');
+    const native=remoteButton(remote.kind,target,server,name);
+    if(remote.kind==='rdp')native.textContent='Download RDP file';
+    options.prepend(browserLink(remote.kind,target,server,'primary'),native);
+  }catch(error){
+    if(current())status.textContent=error.message;
+  }
+}
+
+function machineRemote(kind,target,server,name){
+  const native=remoteButton(kind,target,server,name);
+  if(kind==='rdp')native.textContent='Download RDP file';
+  $('#machine-remote').replaceChildren(browserLink(kind,target,server,'button-link'),native);
+}
+
 function remoteButton(kind,target,server,name,context='') {
   const button=document.createElement('button');
   button.type='button';
   button.textContent=(kind==='rdp'?'Open desktop':'Copy SSH command')+(context?' · '+context:'');
+  const notify=(message,options)=>{
+    if(button.closest('#connect-menu[open]'))$('#connect-status').textContent=message;
+    else showToast(message,options);
+  };
   button.onclick=async()=>{
     if(server!==serverInfo?.id)return;
     if(button.disabled)return;
@@ -18,9 +76,9 @@ function remoteButton(kind,target,server,name,context='') {
         const link=document.createElement('a');link.href=URL.createObjectURL(file);
         link.download=(name||'VM-'+target.vmid).replace(/[^\w.-]/g,'_')+'.rdp';link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-        showToast('Open the downloaded .rdp file in your Remote Desktop client.');
+        notify('Open the downloaded .rdp file in your Remote Desktop client.');
       }else{
-        try{await navigator.clipboard.writeText(remote.command);showToast('SSH command copied.')}
+        try{await navigator.clipboard.writeText(remote.command);notify('SSH command copied.')}
         catch{
           let field=button.nextElementSibling;
           if(!field?.matches('[data-ssh-command]')){
@@ -28,10 +86,10 @@ function remoteButton(kind,target,server,name,context='') {
             field.setAttribute('aria-label','SSH command to copy');button.after(field);
           }
           field.value=remote.command;field.focus();field.select();
-          showToast('SSH command selected. Use your browser’s Copy command.');
+          notify('SSH command selected. Use your browser’s Copy command.');
         }
       }
-    }catch(err){showToast(err.message,{kind:'failure'})}
+    }catch(err){notify(err.message,{kind:'failure'})}
     finally{setButtonBusy(button,false)}
   };
   return button;
@@ -74,7 +132,7 @@ async function openMachine(target, push=false, {refreshConnection=false,reviewed
       api('simple/machine/remote-access',target).then(remote=>{
         if(currentMachine(page) && remote.kind){
           page.remoteKind=remote.kind;
-          const spot=$('#machine-remote');if(spot)spot.replaceChildren(remoteButton(remote.kind,target,page.server,data.name));
+          machineRemote(remote.kind,target,page.server,data.name);
         }
       }).catch(()=>{}); // The console is still available when the guest cannot report remote access.
     }
@@ -112,8 +170,7 @@ function renderMachine(){
     return;
   }
   const guestName=d.name||'VM '+d.vmid;
-  const url=new URL(serverInfo.url);
-  url.search=new URLSearchParams({console:'kvm',novnc:'1',node:d.node,vmid:String(d.vmid),vmname:guestName});
+  const url=guestConsole(d,guestName);
   const connection=d.connection;
   const savedIP=connection.host&&(/^\d+(\.\d+){3}$/.test(connection.host)||connection.host.includes(':'));
   const addressChanged=savedIP&&d.addresses.length>0&&!d.addresses.some(a=>a.host===connection.host);
@@ -129,7 +186,7 @@ function renderMachine(){
   const rows=d.jobs.map(j=>`<li><button data-log="${esc(j.id)}"><span>${esc(j.operation)}</span><span class="pill ${esc(j.status)}">${esc(j.status)}</span></button></li>`).join('');
   const hosts=d.addresses.map(i=>`<li><span>${esc(i.host)} <small>${esc(i.interface)}</small></span><button data-copy-ip="${esc(i.host)}" aria-label="Copy ${esc(i.host)}">Copy IP</button></li>`).join('');
   $('#content').innerHTML=back+title(esc(guestName),esc(d.node)+' · VM '+esc(d.vmid),
-    `<div class="row-actions machine-controls">${powerButton(d)} <span id="machine-remote"></span><a class="console-link" target="_blank" rel="noopener noreferrer" href="${esc(url.href)}">Open console ↗</a></div>`)+
+    `<div class="row-actions machine-controls">${powerButton(d)} <span id="machine-remote"></span><a class="console-link" target="_blank" rel="noopener noreferrer" href="${esc(url)}">Open console ↗</a></div>`)+
     `<section class="panel machine-facts" aria-label="Machine details"><div>Status<strong><span class="pill ${esc(d.status)}">${esc(d.status)}</span></strong></div><div>Operating system<strong>${esc(os)}</strong></div><div>Processors<strong>${esc(d.cores??'—')} vCPU</strong></div><div>Memory<strong>${d.memory?(d.memory/1073741824).toLocaleString()+' GiB':'—'}</strong></div></section>
     <div class="machine-panels"><section class="panel machine-card"><h2>Guest connection</h2><p>${esc(guidance)}</p>${connection.host?`<p>${esc(connection.platform==='windows'?'HTTPS WinRM':'SSH')} · ${esc(connection.host)} · port ${esc(connection.port)}</p>`:''}
     <div class="row-actions">${connectable?`<button id="machine-connect" class="${d.verified_at&&!addressChanged?'':'primary'}">${addressChanged?'Verify new address':d.verified_at?'Retest login':connection.host?'Verify login':'Connect this machine'}</button>`:''}
@@ -139,7 +196,7 @@ function renderMachine(){
     <section class="panel machine-card"><h2>Network</h2>${hosts?`<ul class="address-list">${hosts}</ul>`:'<p>No guest addresses reported.</p>'}<button type="button" id="refresh-machine-network">Refresh connection</button></section></div>
     <section class="panel machine-card"><h2>Latest backup for VM ${esc(d.vmid)}</h2><p id="machine-backup">${esc(page.backup||'Checking backup storage…')}</p></section>
     <section class="recent-jobs"><h2>Recent jobs for VM ${esc(d.vmid)}</h2>${rows?`<ul>${rows}</ul>`:'<p>No matching jobs in the last 100 operations.</p>'}</section>`;
-  if(page.remoteKind)$('#machine-remote').append(remoteButton(page.remoteKind,{...page.target,identity:d.identity},page.server,d.name));
+  if(page.remoteKind)machineRemote(page.remoteKind,{...page.target,identity:d.identity},page.server,d.name);
   if($('#machine-winrm'))$('#machine-winrm').onclick=()=>openWinRMSetup(page);
   if($('#machine-connect'))$('#machine-connect').onclick=()=>connectMachine(page);
   $('#refresh-machine-network').onclick=()=>openMachine(page.target,false,{refreshConnection:true});
@@ -194,6 +251,10 @@ function connectMachine(page){
 document.addEventListener('click',async e=>{
   const b=e.target.closest('button');
   if(!b)return;
+  if(b.dataset.remote){
+    const guest=mgGuests().find(r=>machineKey(r)===b.dataset.remote);
+    if(guest)await connectOptions(guest);
+  }
   if(b.dataset.machine||b.dataset.refreshConnection){
     const guest=mgGuests().find(r=>machineKey(r)===(b.dataset.machine||b.dataset.refreshConnection));
     if(guest)await openMachine({node:guest.node,vmid:guest.vmid},true,{refreshConnection:!!b.dataset.refreshConnection});

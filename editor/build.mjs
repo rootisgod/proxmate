@@ -2,6 +2,11 @@ import {build} from 'esbuild';
 import {readFile, writeFile, cp} from 'node:fs/promises';
 
 const out = 'static/editor-assets';
+await build({
+  entryPoints: ['editor/remote.mjs'], bundle: true, format: 'esm', minify: true,
+  outfile: out + '/remote.js', target: 'es2022'
+});
+await cp('node_modules/guacamole-common-js/LICENSE', out + '/guacamole-LICENSE.txt');
 const result = await build({
   entryPoints: ['editor/code.mjs'], bundle: true, format: 'esm', minify: true,
   outfile: out + '/code.js', metafile: true, target: 'es2022'

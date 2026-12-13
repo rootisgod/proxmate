@@ -174,6 +174,10 @@ def register(app, manager, lifecycle):
     @app.post('/api/simple/machine/remote-access')
     def machine_remote_access():
         data=request.get_json()
+        remote, _ = resolve_remote(operations.Proxmox(), data)
+        return jsonify(remote)
+
+    def resolve_remote(p, data, *, rdp_probe=None):
         target=management.target(data)
         expected=data.get('identity')
         if 'job_id' in data:
@@ -186,7 +190,6 @@ def register(app, manager, lifecycle):
                     not build or management.target(build)!=target):
                 raise ValueError('This build has no finished machine on the selected server.')
             expected=build['machine_identity']
-        p=operations.Proxmox()
         resource,cfg=lifecycle.guest(p,target,False)
         if not expected or expected!=stable_identity(cfg) or resource.get('status')!='running':
             raise ValueError('The machine changed or stopped. Refresh it before connecting.')
@@ -199,10 +202,12 @@ def register(app, manager, lifecycle):
         host=binding['host'] if binding.get('host') in ips else candidates[0] if len(candidates)==1 else None
         if not host: raise ValueError('Refresh the connection and select a current guest address.')
         if details['platform']=='windows':
-            port=winrm_setup.agent_script(p,target,expected,RDP_LISTENER)
-            if port=='disabled': return jsonify(kind=None)
-            port=management.number(port,1,65535)
-            result=dict(kind='rdp',host=host,port=port)
+            if rdp_probe:
+                listener=rdp_probe(p,target,expected,host)
+            else:
+                listener=dict(port=winrm_setup.agent_script(p,target,expected,RDP_LISTENER))
+            if listener['port']=='disabled': return dict(kind=None), {}
+            result=dict(listener,kind='rdp',host=host,port=management.number(listener['port'],1,65535))
         elif details['platform']=='linux':
             credential=manager.find('credentials',binding.get('credential_id')) or {}
             port=binding.get('port',22)
@@ -210,12 +215,12 @@ def register(app, manager, lifecycle):
             if port!=22: command+=['-p',str(port)]
             if credential.get('username'): command+=['-l',credential['username']]
             result=dict(kind='ssh',command=shlex.join([*command,host]),host=host,port=port)
-        else: return jsonify(kind=None)
+        else: return dict(kind=None), {}
         management.endpoint_addresses(result)
         if host not in {entry['host'] for entry in guest_addresses(p,target)}:
             raise ValueError('The guest address changed. Refresh the machine before connecting.')
         verify_identity(p,target,expected)
-        return jsonify(**result)
+        return result, binding
 
     @app.post('/api/simple/drive-letters')
     def discover_drive_letters():
@@ -336,3 +341,5 @@ def register(app, manager, lifecycle):
             con.execute('BEGIN IMMEDIATE')
             manager.save_verified(con,binding,credential,identity,previous,new_login=new_login)
         return jsonify(verified_at=binding['verified_at'])
+
+    return resolve_remote

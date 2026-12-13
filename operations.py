@@ -15,6 +15,7 @@ from urllib.parse import urlparse, quote
 
 import paramiko
 import requests
+from requests_toolbelt.adapters.fingerprint import FingerprintAdapter
 from requests_toolbelt.multipart.encoder import MultipartEncoder, MultipartEncoderMonitor
 import yaml
 import diagnostics
@@ -104,17 +105,39 @@ class Proxmox:
     def resources(self):
         return self.call('GET', 'cluster/resources')
 
+    def pin_api_certificate(self):
+        """Use this node's API over a fresh TLS pool pinned by its trusted SSH login."""
+        # Proxied connections use a different pool. Keep the SSH reader for them.
+        if self.session.proxies or requests.utils.get_environ_proxies(self.url):
+            return False
+        command = ('cd /etc/pve/local || exit 1; cert=pve-ssl.pem; '
+                   'if [ -f pveproxy-ssl.pem ]; then cert=pveproxy-ssl.pem; fi; '
+                   'openssl x509 -in "$cert" -noout -fingerprint -sha256')
+        with self._management_ssh() as ssh:
+            _, stdout, _ = ssh.exec_command(command, timeout=10)
+            line = stdout.read(256)
+            if stdout.channel.recv_exit_status():
+                return False
+        digest = line.partition(b'=')[2].strip().replace(b':', b'')
+        if not re.fullmatch(rb'[a-fA-F0-9]{64}', digest):
+            return False
+        self.session.trust_env = False
+        self.session.mount(self.url + '/', FingerprintAdapter(digest.decode('ascii')))
+        return True
+
+    def _management_ssh(self):
+        try:
+            return self.ssh()
+        except (ValueError, paramiko.SSHException, OSError):
+            raise ManagementTrustError('On the Server page, verify the Proxmox HTTPS connection or check its saved SSH fingerprint and login. Then refresh this VM.') from None
+
     @contextmanager
     def verified_reader(self):
         """Read guest identity material through a verified management channel."""
         if self.session.verify:
             yield lambda path, **params: self.call('GET', path, **params)
             return
-        try:
-            client = self.ssh()
-        except (ValueError, paramiko.SSHException, OSError):
-            raise ManagementTrustError('On the Server page, verify the Proxmox HTTPS connection or check its saved SSH fingerprint and login. Then refresh this VM.') from None
-        with client:
+        with self._management_ssh() as client:
             def read(path, **params):
                 args = ['pvesh', 'get', '/' + path, '--output-format', 'json']
                 for name, value in params.items():
