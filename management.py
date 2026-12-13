@@ -13,16 +13,21 @@ from urllib.parse import urlparse
 
 from flask import jsonify, request
 import build_credentials
+import lab_checkpoints
+import lab_membership
 import operations
+import vm_actions
+import vm_snapshots
 from guest_tasks import (BUILTINS, DOMAIN_CHANGES, check_domain_changes, compile_task, run_guest,
                          script_parameters, input_type_schema, selected_drive_letters, public_params)
 from script_library import check_script, ScriptDiagnostic
 from task_recovery import TaskProgress
-from vm_config import configured_platform, lab_machine_identity, machine_identity, reviewed_target_identity
+from vm_config import (config_identity, configured_platform, lab_machine_identity, machine_identity, number,
+                       reviewed_target_identity, stable_identity, target, word)
 
 KINDS = {'credentials', 'connections', 'tasks', 'groups', 'recipes', 'schedules'}
 REVIEW_SECONDS = 1800
-OPS = {'tasks', 'readiness', 'start', 'shutdown', 'stop', 'resize', 'backup', 'snapshot', 'restore'}
+OPS = {'tasks', 'readiness', 'start', 'shutdown', 'stop', 'resize', 'backup'} | vm_actions.OPS
 
 
 def next_occurrence(now, schedule):
@@ -32,23 +37,6 @@ def next_occurrence(now, schedule):
     elif candidate.hour >= schedule['window_end']:
         candidate = (candidate + timedelta(days=1)).replace(hour=schedule['window_start'],minute=0,second=0,microsecond=0)
     return candidate.timestamp()
-
-
-def word(value, label='value'):
-    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,62}', value):
-        raise ValueError('Invalid ' + label)
-    return value
-
-
-def number(value, low, high):
-    if isinstance(value, bool) or not str(value).isdigit() or not low <= int(value) <= high:
-        raise ValueError(f'Expected a number from {low} to {high}')
-    return int(value)
-
-
-def target(value):
-    if not isinstance(value, dict): raise ValueError('Target must have node and vmid')
-    return {'node': word(value.get('node'), 'node'), 'vmid': number(value.get('vmid'), 100, 999999999)}
 
 
 def target_id(value): return value['node'] + ':' + str(value['vmid'])
@@ -398,7 +386,7 @@ class Manager:
     def review_operation(self, d, *, selections=None, discovered=None, recovery=None, lab_existing=False, client=None):
         if not isinstance(d, dict): raise ValueError('Plan must be a JSON object')
         op = d.get('operation')
-        if op not in OPS: raise ValueError('Unknown management operation')
+        if not isinstance(op,str) or op not in OPS: raise ValueError('Unknown management operation')
         chosen = list(d.get('targets', []))
         group_ids = d.get('group_ids', [])
         if not isinstance(group_ids, list) or len(group_ids)>100: raise ValueError('Invalid groups')
@@ -412,6 +400,11 @@ class Manager:
                     if previous and previous != group['credential_id']: raise ValueError('Overlapping groups have different credentials; select VMs directly')
                     group_credentials[target_id(t)] = group['credential_id']
         chosen = targets(chosen)
+        if op in vm_actions.OPS:
+            if client is not None:
+                return vm_actions.review(self,client,d,chosen)
+            with operations.proxmox_session() as p:
+                return vm_actions.review(self,p,d,chosen)
         if selections is None: selections = self.task_selection(d.get('tasks')) if op=='tasks' else []
         check_domain_changes(selections, len(chosen))
         drive_letters=selected_drive_letters(selections)
@@ -431,8 +424,6 @@ class Manager:
             plan['backup_storage'] = word(d.get('backup_storage'), 'backup storage')
             plan['backup_destinations'] = [operations.backup_destination(p, node, plan['backup_storage'])
                                            for node in sorted({t['node'] for t in chosen})]
-        if op=='restore': plan['snapshot'] = word(d.get('snapshot'), 'snapshot name')
-        if op=='snapshot': plan['snapshot'] = 'proxmate-' + uuid.uuid4().hex[:16]
         for t in chosen:
             guest = next((r for r in resources if r.get('vmid')==t['vmid'] and r.get('node')==t['node'] and r.get('type')=='qemu' and not r.get('template')), None)
             if not guest: raise ValueError('Choose existing QEMU VMs, not templates or containers: ' + target_id(t))
@@ -442,6 +433,11 @@ class Manager:
             if lab_existing and (guest.get('status')!='running' or cfg.get('template') or not lab_machine_identity(cfg)):
                 raise ValueError('Choose a running non-template QEMU VM with a stable UUID.')
             t.update(name=guest.get('name',''), identity=self.identity(cfg))
+            if op=='resize' and 'revision' in d:
+                if (not d.get('identity') or stable_identity(cfg)!=d['identity'] or config_identity(cfg)!=d['revision']
+                        or cfg.get('lock') or cfg.get('template')):
+                    raise ValueError('The VM changed or is busy. Refresh before reviewing the resize.')
+                t['revision']=d['revision']
             if lab_existing: t['name']=cfg.get('name') or t['name']
             if recovery:
                 if not (cfg.get('smbios1') or cfg.get('vmgenid')) or t['identity'] != recovery['identity']:
@@ -449,7 +445,6 @@ class Manager:
                 if guest.get('status') != 'running':
                     raise ValueError('Start the original machine before reviewing its remaining tasks.')
             if op=='resize' and guest.get('status')!='stopped': raise ValueError('Shut down VMs before changing CPU/RAM; new values apply on next start')
-            if op=='restore' and guest.get('status')!='stopped': raise ValueError('Shut down VMs before restoring a snapshot')
             if op in ('tasks', 'readiness'):
                 binding = discovered.get(('connections', target_id(t))) or self.get('connections', target_id(t))
                 if binding.get('machine_identity'):
@@ -475,6 +470,8 @@ class Manager:
 
     @staticmethod
     def summary(plan):
+        if plan.get('vm_action'):
+            return vm_actions.summary(plan)
         tasks=[]
         for selection in plan['tasks']:
             item=selection['item']
@@ -506,6 +503,12 @@ class Manager:
 
     def queue_operation(self, con, plan, job_id, server_id, *, lab_run_id=None):
         if plan.get('operation') not in OPS: raise ValueError('Choose a management operation plan')
+        if plan.get('vm_action'):
+            if plan['server_id']!=server_id:
+                raise ValueError('The selected server changed. Review again.')
+            if con.execute('SELECT 1 FROM jobs WHERE id=?',(job_id,)).fetchone():
+                return {'id':job_id,'url':'/api/jobs/'+job_id}
+            vm_actions.idle(self,con,plan['targets'])
         payload = {'action': 'manage', 'plan': plan, 'server_id':server_id}
         if lab_run_id:
             payload['lab_run_id']=lab_run_id
@@ -548,6 +551,9 @@ class Manager:
                 con.execute('UPDATE records SET value=? WHERE kind=? AND id=?',(self.encode(s),'schedules',s['id']))
 
     def execute(self, plan, log, job_id=None):
+        if plan.get('vm_action'):
+            with operations.proxmox_session() as client:
+                return vm_actions.execute(self,client,plan,log)
         track = job_id and plan['operation']=='tasks'
         if track:
             with self.db() as con:
@@ -603,6 +609,8 @@ class Manager:
                 elif op in ('start','shutdown','stop'):
                     task('/status/'+op, **({'timeout':120,'forceStop':0} if op=='shutdown' else {}))
                 elif op=='resize':
+                    if 'revision' in t and (cfg.get('lock') or cfg.get('template') or config_identity(cfg)!=t['revision']):
+                        raise ValueError('VM configuration changed after review. Review before resizing.')
                     if resource.get('status')!='stopped': raise ValueError('Guest must remain stopped for CPU/RAM changes')
                     p.wait(t['node'],p.call('PUT',prefix+'/config',cores=plan['cores'],sockets=1,memory=plan['memory'],digest=cfg['digest']),log)
                     log(label+' CPU/RAM saved; effective on next start.')
@@ -687,12 +695,17 @@ def register(app, db, encode, decode):
         if plan.get('operation') not in OPS: raise ValueError('Choose a management operation plan')
         if d.get('confirmed') is not True: raise ValueError('Confirm the exact reviewed targets')
         if plan['dangerous'] and d.get('risk_confirmed') is not True: raise ValueError('Explicitly confirm the destructive operation or trusted script')
+        if plan.get('confirmation') and plan['confirmation']!=d.get('confirmation'):
+            raise ValueError('Type the exact confirmation shown in the review.')
         return jsonify(manager.enqueue(plan,d['plan_id'])),202
 
     @app.get('/api/manage/snapshots/<node>/<int:vmid>')
     def snapshots(node,vmid):
-        t=target(dict(node=node,vmid=vmid)); p=operations.Proxmox()
-        if not any(r.get('node')==node and r.get('vmid')==vmid and r.get('type')=='qemu' for r in p.resources()): raise ValueError('VM not found')
-        return jsonify(p.call('GET',f'nodes/{t["node"]}/qemu/{t["vmid"]}/snapshot'))
+        t=target(dict(node=node,vmid=vmid))
+        with operations.proxmox_session() as p:
+            if not any(r.get('node')==node and r.get('vmid')==vmid and r.get('type')=='qemu' for r in p.resources()): raise ValueError('VM not found')
+            t['machine']=stable_identity(p.call('GET',f'nodes/{node}/qemu/{vmid}/config'))
+            member=lab_membership.owner(manager,operations.connection_provider.current()['id'],t)
+            return jsonify(vm_snapshots.timeline(manager,p,t,lab_checkpoints.for_machine(manager,member)))
 
     return manager

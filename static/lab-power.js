@@ -2,9 +2,10 @@
 function drawLabPower(panel,run){
   const controls=panel.querySelector('.lab-power');
   controls.replaceChildren();
-  if(run.status!=='succeeded'||!run.machines.some(m=>m.mode==='create'&&m.owned))return;
+  if(run.status!=='succeeded'||run.removed?.length||!run.machines.some(m=>m.mode==='create'&&m.owned))return;
   controls.innerHTML='<div><h3>Lab power</h3><p>Review changes to VMs created by this deployment.</p></div>'+
     '<button type="button" data-power="start">Start lab…</button>'+
+    '<button type="button" data-power="restart">Restart…</button>'+
     '<button type="button" data-power="shutdown">Shut down lab…</button>';
   for(const button of controls.querySelectorAll('[data-power]')){
     button.onclick=()=>reviewLabPower(run,button.dataset.power);
@@ -12,7 +13,8 @@ function drawLabPower(panel,run){
 }
 
 async function reviewLabPower(run,operation){
-  const start=operation==='start', title=start?'Review lab startup':'Review lab shutdown';
+  const start=operation==='start',restart=operation==='restart';
+  const title=restart?'Review lab restart':start?'Review lab startup':'Review lab shutdown';
   const path='simple/labs/runs/'+encodeURIComponent(run.id)+'/power/';
   const back=()=>showLabRun(run);
   const loading=labStep(title,'<p role="status">Checking each VM and its current power state…</p>','Back to deployment','',back);
@@ -35,12 +37,13 @@ async function reviewLabPower(run,operation){
     return;
   }
   const changeCount=plan.machines.filter(m=>m.action===operation).length;
-  const verb=start?'Start':'Shut down', action=verb+' '+changeCount+(changeCount===1?' VM':' VMs');
-  const details=start?'Prerequisites start first. Proxmate waits for each VM to report that it is running. Check service readiness separately.':
+  const verb=restart?'Restart':start?'Start':'Shut down', action=verb+' '+changeCount+(changeCount===1?' VM':' VMs');
+  const details=restart?'Running VMs shut down gracefully in the order below and start in reverse order. Stopped VMs stay off. Check service readiness after startup.':
+    start?'Prerequisites start first. Proxmate waits for each VM to report that it is running. Check service readiness separately.':
     'Dependents shut down first. Each VM gets up to 120 seconds for a graceful shutdown. Proxmate never forces a stop.';
   const roles=plan.machines.map(vm=>{
     const label=vm.action==='existing'?'Existing VM · untouched':vm.action==='unchanged'?'Already '+vm.status:
-      (vm.status==='running'?'Running → shut down':'Stopped → start');
+      restart?'Running → restart':(vm.status==='running'?'Running → shut down':'Stopped → start');
     return '<li><div><strong>'+esc(vm.name)+'</strong><small>'+esc(vm.key)+' · '+esc(vm.node)+' / VM '+esc(vm.vmid)+
       '</small></div><span class="'+(vm.action===operation?'power-change':'')+'">'+esc(label)+'</span></li>';
   }).join('');

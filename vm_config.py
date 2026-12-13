@@ -6,6 +6,23 @@ import re
 import uuid
 
 
+def word(value, label='value'):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,62}', value):
+        raise ValueError('Invalid ' + label)
+    return value
+
+
+def number(value, low, high):
+    if isinstance(value, bool) or not str(value).isdigit() or not low <= int(value) <= high:
+        raise ValueError(f'Expected a number from {low} to {high}')
+    return int(value)
+
+
+def target(value):
+    if not isinstance(value, dict): raise ValueError('Target must have node and vmid')
+    return {'node': word(value.get('node'), 'node'), 'vmid': number(value.get('vmid'), 100, 999999999)}
+
+
 def vm_path(target: Mapping[str, object]) -> str:
     return f'nodes/{target["node"]}/qemu/{target["vmid"]}'
 
@@ -32,15 +49,27 @@ def stable_identity(config: Mapping[str, object]) -> str | None:
     return None
 
 
+def smbios_uuid(config: Mapping[str, object]) -> str | None:
+    smbios = re.search(r'(?:^|,)uuid=([^,]+)', str(config.get('smbios1', '')), re.I)
+    if smbios:
+        try:
+            value = uuid.UUID(smbios[1])
+            if value.int:
+                return str(value)
+        except ValueError:
+            pass
+    return None
+
+
 def lab_machine_identity(config: Mapping[str, object]) -> str | None:
     """Require a concrete VM UUID before importing provenance or targeting an existing guest."""
-    smbios = re.search(r'(?:^|,)uuid=([^,]+)', str(config.get('smbios1', '')), re.I)
-    for value in (config.get('vmgenid'), smbios[1] if smbios else None):
-        try:
-            if uuid.UUID(str(value)).int:
-                return machine_identity(config)
-        except ValueError:
-            continue
+    if smbios_uuid(config):
+        return machine_identity(config)
+    try:
+        if uuid.UUID(str(config.get('vmgenid'))).int:
+            return machine_identity(config)
+    except ValueError:
+        pass
     return None
 
 

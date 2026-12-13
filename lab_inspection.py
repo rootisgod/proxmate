@@ -4,49 +4,13 @@ from dataclasses import dataclass
 from urllib.parse import urlencode
 
 import requests
-from cryptography.fernet import InvalidToken
 
 import diagnostics
 import job_queue
 import management
 import operations
+from lab_membership import recorded_identities
 from vm_config import lab_machine_identity, reviewed_target_identity, vm_path
-
-
-def recorded_target(role, run, payload, build):
-    """Never infer ownership from the current occupant of a VM ID or from a name."""
-    if payload.get('server_id') != run['server_id'] or payload.get('lab_run_id') != run['id']:
-        return None
-    plan = payload.get('plan', {})
-    target = management.target(role)
-    if role['mode'] == 'existing':
-        targets = plan.get('targets', [])
-        if (payload['action'] == 'manage' and plan.get('lab_existing') and len(targets) == 1
-                and management.target(targets[0]) == target):
-            return targets[0].get('identity')
-    elif (role['mode'] == 'create' and payload['action'] == 'simple' and build
-          and build.get('id') == role['job_id'] and management.target(build) == target
-          and management.target(plan['config']) == target):
-        return build.get('machine_identity')
-    return None
-
-
-def recorded_identities(manager, run, roles):
-    identities = {}
-    with manager.db() as con:
-        saved = {r['id']:r for r in con.execute("""SELECT j.id,j.payload,b.value AS build FROM lab_jobs l
-            JOIN jobs j ON j.id=l.job_id LEFT JOIN records b ON b.kind='builds' AND b.id=j.id
-            WHERE l.run_id=?""", (run['id'],))}
-    for role in roles:
-        row = saved.get(role['job_id'])
-        if not row:
-            continue
-        try:
-            build = manager.decode(row['build']) if row['build'] else None
-            identities[role['key']] = recorded_target(role, run, manager.decode(row['payload']), build)
-        except (InvalidToken, ValueError, KeyError, TypeError, AttributeError) as exc:
-            diagnostics.event('lab.record_unavailable', job_id=role['job_id'], **diagnostics.failure(exc))
-    return identities
 
 
 @dataclass(frozen=True)

@@ -15,8 +15,11 @@ from lifecycle import source_vmid
 READ_ERRORS = (RuntimeError, RequestException, ValueError, KeyError, TypeError, AttributeError, OverflowError)
 
 
-def read_archives(client, node, storage):
-    entries = client.call('GET', f'nodes/{node}/storage/{storage}/content', content='backup')
+def read_archives(client, node, storage, only_vmid=None):
+    query = dict(content='backup')
+    if only_vmid is not None:
+        query['vmid'] = only_vmid
+    entries = client.call('GET', f'nodes/{node}/storage/{storage}/content', **query)
     if not isinstance(entries, list):
         raise ValueError('Backup list unavailable')
     by_vm = defaultdict(list)
@@ -28,15 +31,22 @@ def read_archives(client, node, storage):
             if entry['volid'].startswith((storage+':backup/vzdump-lxc-', storage+':backup/ct/', storage+':backup/host/')):
                 continue
             raise ValueError('Unrecognized backup format')
+        if only_vmid is not None and vmid != only_vmid:
+            continue  # Some storage drivers don't filter the returned rows.
         stamp = entry.get('ctime')
         if type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp <= 0:
             raise ValueError('Missing archive creation date')
         size = entry.get('size')
-        by_vm[vmid].append(dict(storage=storage, ctime=stamp, size=size if type(size) is int and size>=0 else None))
+        item = dict(ctime=stamp, size=size if type(size) is int and size>=0 else None)
+        if only_vmid is None:
+            item['storage'] = storage
+        else:
+            item.update(volid=entry['volid'], protected=entry.get('protected'))
+        by_vm[vmid].append(item)
     return by_vm
 
 
-def scan_node(client, node, online, shared):
+def scan_node(client, node, online, shared, *, only_vmid=None):
     result = dict(node=node, status='unavailable', stores=[])
     archives = defaultdict(list)
     if not online:
@@ -53,11 +63,11 @@ def scan_node(client, node, online, shared):
             continue
         try:
             # Shared stores are listed once, and only applied to nodes where active.
-            rows = shared.get(name) if store.get('shared') else None
+            rows = shared.get((name,only_vmid)) if store.get('shared') else None
             if rows is None:
-                rows = read_archives(client, node, name)
+                rows = read_archives(client, node, name, only_vmid)
                 if store.get('shared'):
-                    shared[name] = rows
+                    shared[name,only_vmid] = rows
             for vmid, entries in rows.items():
                 archives[vmid].extend(entries)
             item['status'] = 'checked'
@@ -72,8 +82,17 @@ def scan_node(client, node, online, shared):
     return result, archives
 
 
-def coverage(client):
-    resources = client.resources()
+def machine_archives(client, target):
+    vmid = target['vmid']
+    report, rows = scan_node(client, target['node'], True, {}, only_vmid=vmid)
+    archives = sorted(rows[vmid], key=lambda row:row['ctime'], reverse=True)
+    latest = {k:archives[0][k] for k in ('volid','ctime','size')} if archives else None
+    return dict(latest=latest, archives=archives, coverage=report)
+
+
+def coverage(client, resources=None):
+    if resources is None:
+        resources = client.resources()
     online = {r['node'] for r in resources if r.get('type')=='node' and r.get('status')=='online'}
     guests = defaultdict(list)
     for row in resources:

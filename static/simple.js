@@ -62,6 +62,7 @@ function renderCreateWorkspace(){
 
 function simpleRender(){
   if(view==='home'||view==='machines'){renderMachines();return true}
+  if(view==='topology'||view==='health'){renderLabInsights(view);return true}
   if(view==='create'){renderCreateWorkspace();return true}
   if(view==='labs'){renderLabsWorkspace();return true}
   if(view==='media'){renderMediaWorkspace();return true}

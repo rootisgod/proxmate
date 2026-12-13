@@ -52,7 +52,7 @@ def test_full_recovery_on_new_keys_with_disabled_automation(service,tmp_path,mon
         con.execute('INSERT INTO build_credential_defaults VALUES (?,?)', ('windows',cred['id']))
         con.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?)', ('pending','start','queued',1,1,app.encode_payload({'action':'start','vmid':101}),'Queued'))
         con.execute('INSERT INTO plans VALUES (?,?,?)',('approved',1,app.encode_payload({'operation':'tasks'})))
-        for kind in ('schedules','backup-policies'):
+        for kind in ('schedules','backup-policies','maintenance-timers'):
             con.execute('INSERT INTO records VALUES (?,?,?)',(kind,'automation',app.encode_payload(dict(id='automation',enabled=True,next_run=9999999999))))
     upload = export(source,h,'full')
     assert b'Guest-test' not in base64.b64decode(upload['archive'])
@@ -70,6 +70,8 @@ def test_full_recovery_on_new_keys_with_disabled_automation(service,tmp_path,mon
     assert app.manager.get('credentials',cred['id'])['password']=='Guest-test-restore-2991'
     assert not app.manager.find('credentials',other['id'])
     assert not app.manager.get('schedules','automation')['enabled'] and not app.manager.get('backup-policies','automation')['enabled']
+    assert not app.manager.get('maintenance-timers','automation')['enabled']
+    assert 'restore' in app.manager.get('maintenance-timers','automation')['outcome']
     with app.db() as con:
         assert con.execute('SELECT credential_id FROM build_credential_defaults').fetchone()[0]==cred['id']
         assert con.execute('SELECT status FROM jobs').fetchone()[0]=='interrupted'

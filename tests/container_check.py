@@ -48,7 +48,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert client.get('/api/activity',headers={'If-None-Match':activity.headers['ETag']}).status_code==304
     assert client.get('/static/activity.js').status_code==200
     assert client.get('/static/activity.css').status_code==200
-    for name in ('inventory.css','inventory.js','inventory-backups.js','lab-power.js'):
+    for name in ('inventory.css','inventory.js','inventory-backups.js','lab-power.js','lab-maintenance.js','iso-actions.js',
+                 'lab-insights.css','lab-insights.js','network-map.js'):
         assert client.get('/static/'+name).status_code==200
     assert client.post('/api/simple/backup-coverage',json={},headers=headers).status_code==409
     assert client.post('/api/simple/labs/runs/unknown/power/plan',json={'operation':'start'},headers=headers).status_code==409
@@ -72,6 +73,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert client.get('/static/editor-assets/code.js').status_code==200
     assert client.get('/static/remote.html').status_code==200
     assert client.get('/static/editor-assets/remote.js').status_code==200
+    assert client.get('/static/console.html').status_code==200
+    assert client.get('/static/editor-assets/console.js').status_code==200
+    assert client.get('/static/editor-assets/novnc/core/rfb.js').status_code==200
+    assert client.post('/remote/console',json={}).status_code==403
     assert client.post('/remote/open',json={}).status_code==403
     examples = [t for t in client.get('/api/manage/tasks').json if t.get('example')]
     assert {'example-win-join', 'example-win-folder', 'example-win-report', 'example-linux-folder',

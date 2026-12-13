@@ -7,6 +7,7 @@ function mediaResultLabel(status) {
 
 function mediaSize(bytes) {
   if (bytes == null) return 'Size unavailable';
+  if (bytes < 2**20) return Math.ceil(bytes/1024)+' KiB';
   return bytes >= 2**30 ? (bytes / 2**30).toFixed(2)+' GiB' : (bytes / 2**20).toFixed(1)+' MiB';
 }
 
@@ -18,7 +19,8 @@ function renderMediaWorkspace() {
   }
   if (content.querySelector('.media-workspace')?.dataset.server === server) return;
   content.innerHTML = '<div class="media-workspace"><div class="media-heading">'+workspaceHeading('ISO Library','Check installer media before creating a machine.')+
-    '<button type="button" class="media-refresh">Refresh library</button></div>'+
+    '<div class="row-actions"><button type="button" class="media-refresh">Refresh library</button>'+
+    '<button type="button" class="primary" data-add-iso disabled><i class="bi bi-plus-lg" aria-hidden="true"></i> Add ISO</button></div></div>'+
     '<div class="media-notice" role="status" aria-live="polite"></div><div class="media-browser"></div></div>';
   const root=content.querySelector('.media-workspace'), browser=root.querySelector('.media-browser');
   root.dataset.server=server;
@@ -77,6 +79,7 @@ function renderMediaWorkspace() {
         actions+='<button type="button" data-upload-file="'+i+'">Copy to Proxmox storage…</button>';
         if (family==='other'&&!r) actions+='<button type="button" data-advanced-file="'+i+'">Advanced wizard</button>';
       }
+      if(listing.node)actions+='<button type="button" data-iso-details="'+i+'">Details</button>';
       return '<li class="media-file"><div class="media-file-main"><div class="media-file-name">'+esc(f.name)+'</div>'+
         '<div class="media-file-meta">'+esc(f.location==='library'?'Proxmate ISO folder':listing.node+' / '+f.storage)+' · '+esc(mediaSize(f.bytes))+' · '+esc(mediaKinds[family])+'</div>'+
         (r?'<div class="media-check-detail">'+details(r)+'</div>':'')+
@@ -134,6 +137,7 @@ function renderMediaWorkspace() {
 
   async function load(node=selectedNode) {
     const token=++sequence;
+    root.querySelector('[data-add-iso]').disabled=true;
     checking=new Set();errors=new Map();
     batch=false;
     selectedNode=node;
@@ -143,6 +147,7 @@ function renderMediaWorkspace() {
       const result=await api('simple/media'+(node?'?node='+encodeURIComponent(node):''));
       if (!current()||token!==sequence) return;
       listing=result;selectedNode=result.node||'';
+      root.querySelector('[data-add-iso]').disabled=!listing.node;
       if (!listing.driver_isos.includes(driver)) driver=listing.driver_isos[0]||'';
       paint();
       notice.textContent='';
@@ -199,6 +204,9 @@ function renderMediaWorkspace() {
     const button=e.target.closest('button');
     if (!button) return;
     const d=button.dataset;
+    const original=listing,active=()=>current()&&listing===original&&view==='media';
+    if(button.hasAttribute('data-add-iso'))return addIso(listing,active,load);
+    if(d.isoDetails!=null)return isoDetails(listing,listing.files[Number(d.isoDetails)],active,load);
     if (button.matches('.media-refresh,[data-retry-list]'))return withBusyButton(button,()=>load());
     if (button.hasAttribute('data-reset-node')){load('');return;}
     if (button.hasAttribute('data-check-group')){checkGroup();return;}

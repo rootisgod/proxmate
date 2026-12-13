@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse, quote
@@ -66,15 +67,15 @@ class Proxmox:
             self.session.close()
             raise
 
-    def call(self, method, path, **data):
+    def call(self, method, endpoint, **data):
         start=time.monotonic()
         # Paths and upstream error bodies can contain tickets, filenames or guest commands.
-        leaf=path.rsplit('/',1)[-1]
+        leaf=endpoint.rsplit('/',1)[-1]
         known={'ticket','nodes','resources','nextid','storage','content','network','config','status','current','qemu',
                'start','shutdown','clone','template','get-osinfo','get-host-name','file-read','exec','exec-status','network-get-interfaces'}
         operation=leaf if leaf in known else 'other'
         try:
-            r = self.session.request(method, self.url + '/api2/json/' + path,
+            r = self.session.request(method, self.url + '/api2/json/' + endpoint,
                                      params=data if method == 'GET' else None,
                                      data=data if method != 'GET' else None, timeout=60, allow_redirects=False)
         except requests.RequestException as exc:
@@ -122,7 +123,8 @@ class Proxmox:
         if not re.fullmatch(rb'[a-fA-F0-9]{64}', digest):
             return False
         self.session.trust_env = False
-        self.session.mount(self.url + '/', FingerprintAdapter(digest.decode('ascii')))
+        self.api_fingerprint = digest.decode('ascii')
+        self.session.mount(self.url + '/', FingerprintAdapter(self.api_fingerprint))
         return True
 
     def _management_ssh(self):
@@ -186,6 +188,29 @@ def upload_generated(p,node,storage,path,log):
     return storage+':iso/'+path.name
 
 
+def upload_stream(client, node, storage, filename, stream, log):
+    upload_name = upload_iso_name(filename)
+    path = f'nodes/{node}/storage/{storage}'
+    existing = client.call('GET',path+'/content',content='iso')
+    if any(item['volid'].endswith('/'+upload_name) for item in existing):
+        raise ValueError('ISO already exists; refusing to overwrite')
+    encoder = MultipartEncoder(fields={'content':'iso','filename':(upload_name,stream,'application/octet-stream')})
+    progress = -1
+    def report(monitor):
+        nonlocal progress
+        step = int(100 * monitor.bytes_read / monitor.len) // 5
+        if step != progress:
+            progress = step
+            log(f'Uploading {filename}: {min(step * 5, 100)}%')
+    monitor = MultipartEncoderMonitor(encoder,report)
+    response = client.session.post(client.url+'/api2/json/'+path+'/upload', data=monitor,
+        headers={'Content-Type':encoder.content_type},timeout=7200,allow_redirects=False)
+    if not 200<=response.status_code<300:
+        raise RuntimeError(f'Upload failed: HTTP {response.status_code}')
+    client.wait(node,response.json()['data'],log)
+    return storage+':iso/'+upload_name
+
+
 def local_iso_inventory():
     root = Path(os.getenv('ISO_DIR', 'D:/ISOs'))
     result = []
@@ -204,6 +229,29 @@ def proxmox_session():
         yield client
     finally:
         client.session.close()
+
+
+def read_guest_inventory(client, guests, read):
+    """Read independent guests in parallel while the caller keeps the server pinned.
+
+    Never share a requests session between threads. Reuse the caller's session and
+    at most two more. Join every reader, including on errors, before unpinning.
+    """
+    lanes = min(3, 1+len(guests)//5)
+    if lanes == 1:
+        return [read(client, guest) for guest in guests]
+
+    def batch(start):
+        with proxmox_session() as other:
+            return [read(other, guest) for guest in guests[start::lanes]]
+
+    rows = [None]*len(guests)
+    with ThreadPoolExecutor(max_workers=lanes-1) as pool:
+        extra = [pool.submit(batch, i) for i in range(1, lanes)]
+        rows[::lanes] = [read(client, guest) for guest in guests[::lanes]]
+        for i, future in enumerate(extra, 1):
+            rows[i::lanes] = future.result()
+    return rows
 
 
 def inventory(*, include_backups=True, only_node=None):
@@ -472,22 +520,8 @@ def execute(d, log):
         root = Path(os.getenv('ISO_DIR', 'D:/ISOs')).resolve()
         f = (root / d['filename']).resolve()
         if f.parent != root or not f.is_file(): raise ValueError('ISO not found in configured library')
-        existing = p.call('GET', f'nodes/{node}/storage/{d["storage"]}/content', content='iso')
-        upload_name=upload_iso_name(f.name)
-        if any(x['volid'].endswith('/' + upload_name) for x in existing): raise ValueError('ISO already exists; refusing to overwrite')
         with f.open('rb', buffering=8 * 1024 * 1024) as stream:
-            encoder = MultipartEncoder(fields={'content': 'iso', 'filename': (upload_name, stream, 'application/octet-stream')})
-            progress = [-1]
-            def report(monitor):
-                step = int(100 * monitor.bytes_read / monitor.len) // 5
-                if step != progress[0]:
-                    progress[0] = step
-                    log(f'Uploading {f.name}: {min(step * 5, 100)}%')
-            monitor = MultipartEncoderMonitor(encoder, report)
-            r = p.session.post(p.url + f'/api2/json/nodes/{node}/storage/{d["storage"]}/upload', data=monitor,
-                               headers={'Content-Type': encoder.content_type}, timeout=7200, allow_redirects=False)
-            if not 200 <= r.status_code < 300: raise RuntimeError(f'Upload failed: HTTP {r.status_code}')
-            p.wait(node, r.json()['data'], log)
+            upload_stream(p,node,d['storage'],f.name,stream,log)
     elif a == 'linux-template':
         profile = PROFILES[d.get('profile', 'ubuntu-24.04')]
         manifest = requests.get(profile['base'] + profile['checksums'], timeout=30)

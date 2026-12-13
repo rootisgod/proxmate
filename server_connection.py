@@ -108,9 +108,9 @@ class ServerConnection:
         if self.machine_requests: raise ValueError("Wait for the current machine request before changing the server.")
         if con.execute("SELECT 1 FROM jobs WHERE status IN ('queued','running','waiting') LIMIT 1").fetchone():
             raise ValueError('Wait for queued, waiting and running jobs to finish before changing the server connection')
-        for row in con.execute("SELECT value FROM records WHERE kind IN ('schedules','backup-policies')"):
+        for row in con.execute("SELECT value FROM records WHERE kind IN ('schedules','backup-policies','maintenance-timers')"):
             if self.decode(row['value']).get('enabled'):
-                raise ValueError('Disable enabled schedules and backup policies before changing the server connection')
+                raise ValueError('Disable enabled schedules and backup policies and cancel pending maintenance timers before changing the server connection')
 
     def change(self, data, disconnect=False):
         with self.lock:

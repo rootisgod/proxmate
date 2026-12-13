@@ -95,6 +95,8 @@ Proxmate opens in **Dark** mode unless this browser has a saved preference. Use 
 
 **ISO library** lists files in the Proxmate ISO folder and ISO storage available to the selected Proxmox server. Choose **Copy to Proxmox storage…** to copy a file ahead of time. Guided builds copy installers when needed. **Check installers** inspects up to one candidate per supported OS. Individual files can also be checked, including the Windows editions and their guest-tools compatibility. Start a build from the checked file to carry its node and media choices across.
 
+**Add ISO** accepts browser uploads up to 16 GiB or downloads from built-in Ubuntu, Debian, Rocky Linux and VirtIO feeds. Review the release, SHA-256 and destination before saving. Published SHA-256 values are checked when available. Without an expected value the job reports a calculated hash only. **Details** lists guest, template and snapshot references and offers a checksum job or confirmed removal of unused media. Allow temporary dashboard disk space for a full image plus 512 MiB free. If using a reverse proxy, allow 4 MiB request bodies. Staged uploads are local to one dashboard process and disappear on restart.
+
 ### Create and share a lab
 
 For a Windows pair, choose **Create machine → Windows domain lab** or open the same starter in **Labs**. Enter a new forest name once. The starter prepares `dc01` and `member01` and waits for promotion and all controller scripts before starting the member. Expand **Add script** on either machine to customise it. **Edit machines & step order** opens the full designer with your choices.
@@ -114,15 +116,19 @@ Choose **Download ZIP** to share the saved lab. Each pack includes a readable `l
 
 On another dashboard, import the pack, inspect the scripts, choose local media or templates and select guest logins for that destination. Review the destination names, VM IDs and software together before you deploy. Open the lab run to follow each machine. Saved imports can be downloaded again or reviewed for another deployment. The [lab pack specification and example](static/lab-packs.md) cover the file format, supported guest tasks and execution rules.
 
+**Network map** groups QEMU adapters by node, bridge and VLAN. Filter by machine name, tag, IP or MAC, isolate possible conflicts and open the machine’s Network tab. **Health** shows capacity, backups, detached disks, older snapshots, guest-agent issues, recent failed jobs and lab timers. Each finding links to the relevant screen. These on-demand checks use Proxmox and dashboard records. They do not attempt guest authentication or change machines. [Reading the reports](static/help.html#network-and-health)
+
 Under **Labs → Deployments → View deployment**, choose **Check machines** to see which roles still match the current VMs. A matched guest shows its power state, any current saved login verification and a console link when running. The read-only cleanup preview flags stopped lab builds for manual review. It protects existing guests, reused VM IDs, templates and credentials. Nothing is removed.
 
-For successful deployments with created VMs, choose **Start lab…** or **Shut down lab…**. Review the exact machines, confirm and follow the job in **Activity**. Startup follows prerequisite order. Shutdown reverses it and allows 120 seconds per VM without forcing a stop. Existing machines used for scripts stay untouched. Each VM must reach its power state before the next change. Check guest services separately. An error stops the remaining work. [Lab power and retry behavior](static/lab-packs.md#start-or-shut-down-a-deployment)
+For successful deployments with created VMs, choose **Start lab…**, **Restart…** or **Shut down lab…**. Review the exact machines, confirm and follow the job in **Activity**. Startup follows prerequisite order. Shutdown reverses it and allows 120 seconds per VM without forcing a stop. Restart cycles only VMs that were running. Existing machines used for scripts stay untouched. Each VM must reach its power state before the next change. Check guest services separately. An error stops the remaining work. [Lab power and retry behavior](static/lab-packs.md#start-or-shut-down-a-deployment)
+
+Choose **Manage lab…** to save a whole-lab checkpoint, restore it while stopped, clone the saved setup with new names or rebuild using the original names. Checkpoints use a graceful shutdown and capture disk and configuration state sequentially. Verify guest logins after a restore. Fresh setup copies no disks or previously entered secrets. **Set timer…** defaults to shutdown. Expiry and immediate removal permanently delete reviewed VMs and require an explicit acknowledgement and the lab name. Existing script targets, credentials, backups and the lab definition stay intact. [Lab maintenance guide](static/help.html#maintain-lab)
 
 ### Check capacity and VM backups
 
 **Inventory** shows CPU and RAM use and the fullest available VM storage. Expand **Capacity** for per-node uptime and storage details. Shared stores may appear more than once. Search by name, node, ID or Proxmox tag. Sort running guests by CPU, RAM or uptime. The **Containers** tab shows read-only LXC resource use.
 
-Choose **Check backups** to scan visible storage on demand. Filter for VMs with no archive, backups older than seven days or unknown results. An incomplete scan can leave VMs unknown. Archives match by VM ID, which can be reused. Verify the archive and test recovery before relying on it.
+Choose **Check backups** to scan visible storage on demand. Filter for VMs with no archive, backups older than seven days or unknown results. Health’s **View backups** opens these results without another scan. If a store is offline, **Show unknown VMs** lists inconclusive results. The VM’s Backups tab identifies skipped stores alongside visible archives. Archives match by VM ID, which can be reused. Verify the archive and test recovery before relying on it.
 
 Choose **Select visible** or individual VMs. Filters keep earlier selections and show a hidden count. Choose **Back up…**, then **Review backups** to check the destination, free space and exact machines. Confirm and choose **Queue backups**. Follow each result in **Activity**, then check backups again. A VM archive is separate from a [dashboard backup](docs/dashboard-backups.md).
 
@@ -138,6 +144,12 @@ If guest software fails during a build or an Operations run, open its job in **A
 
 **Credentials → Defaults for new machines** pins one optional login per platform. Choose an existing local Administrator credential for Windows or an SSH private-key credential for Linux. Create machine, template clones, saved builds and lab deployments preselect compatible defaults. Choose a separate login in an individual build or clear the platform default to return to a separate login per build. Changes apply to future builds. Editing a shared credential in the library updates the login Proxmate uses for every linked machine. Guest passwords and authorized keys must be rotated inside those machines separately.
 
+### Watch startup or open the VM console
+
+Choose **Inventory → Connect → Open console in browser** to see the graphical VM display, even during startup, before networking works or when the guest agent is down. From a running guided build or lab role choose **Watch installation**. The tab waits for the build’s identity record and opens in view-only mode. Choose **Take control** for keyboard and mouse input. **Send keys** includes Esc, F2, F12 and Ctrl+Alt+Del. Disconnecting leaves the VM running.
+
+This uses the local [noVNC](https://novnc.com/) client (source and licenses at `/static/editor-assets/novnc/`) and the dashboard’s authenticated connection to Proxmox. It needs a graphical display, VM.Console permission and trusted management TLS or a pinned SSH login that can read the node certificate. The console does not need guacd or a guest login to show the screen. The guest OS can still require sign-in. Each tab counts toward the four-session limit and expires after 20 minutes without input. With HTTP, use a trusted private network. Use HTTPS to protect keyboard input and screen data in transit.
+
 ### Open a desktop or terminal in a tab
 
 From **Inventory**, choose **Connect** on a running VM, then **Open desktop in browser** (Windows) or **Open SSH terminal** (Linux). HTTP works on a trusted home network. Use HTTPS to encrypt sign-in details and session traffic between the browser and Proxmate. Check the machine name, then sign in with a guest account such as `ACME\username` or select **Use verified login** for that machine. A saved private key stays on the server side. For key-only Linux guests, choose a verified SSH key login.
@@ -150,7 +162,7 @@ For HTTPS access from other devices, put the dashboard behind a TLS reverse prox
 
 The source Compose stack starts the Apache Guacamole gateway (`guacd`) automatically. In a release installation, enable the optional gateway from the installation directory with `docker compose --profile remote up -d guacd`. The image must be available locally or downloadable. Keep port 4822 private to the dashboard Docker network. The gateway needs network access to the guest. Proxmate checks the VM identity, guest-agent address and RDP certificate or SSH host key through verified Proxmox HTTPS or pinned Proxmox SSH. Windows needs Remote Desktop with NLA enabled and Linux needs SSH.
 
-If the guest agent is unavailable, choose **Open Proxmox console**. For a local client choose **Download RDP file** or **Copy SSH command**. Successful guided builds also offer local shortcuts in the completion notification. To use your own SSH key on a guided Ubuntu, Debian or Rocky VM, paste your workstation’s **public** key in Machine details during provisioning. Proxmate installs a separate automation key.
+If the guest agent is unavailable, choose **Open console in browser**. **Open Proxmox console** remains available as a fallback. For a local client choose **Download RDP file** or **Copy SSH command**. Successful guided builds also offer local shortcuts in the completion notification. To use your own SSH key on a guided Ubuntu, Debian or Rocky VM, paste your workstation’s **public** key in Machine details during provisioning. Proxmate installs a separate automation key.
 
 ### Rocky Linux 10
 
@@ -274,9 +286,15 @@ Credential values are encrypted and write-only through the API. Blank secret fie
 
 ## VM controls, snapshots and schedules
 
-**Manage** offers start, graceful shutdown, confirmed force-stop, CPU/RAM changes, backups, snapshots and snapshot restore. CPU/RAM changes require stopped VMs and apply on next start; CPU topology is set to one socket. Graceful shutdown times out after 120 seconds without forcing power off. LXC guests are visible but actions target QEMU VMs.
+Select the VM name in **Inventory**. **Overview** shows the guest agent, addresses, login status and recent jobs. Choose **Restart** for a graceful reboot or **Shut down** for a graceful shutdown. Both use a 120 second timeout. Confirmed force-stop remains under **Manage → Advanced controls**. LXC guests are read-only.
 
-Snapshots require storage/guest support. A failed pre-task snapshot prevents that VM's tasks. Snapshots are retained and named in job logs. Snapshot restore requires a stopped VM and separate destructive confirmation because it replaces current state. Backups use snapshot-mode vzdump with Zstandard. Use **Backup recovery** for archive restoration, isolated restore checks and reviewed retention.
+- **Performance** shows averaged CPU, memory, disk and network measurements over an hour, day, week, month or year. Use the shared slider to compare readings. A gap means the reading is unavailable.
+- **Hardware** edits the VM label, tags, notes, start with host, boot order and CD/DVD media. Changing the label does not change the guest hostname. Shut down to resize CPU and RAM (one socket) or add a blank disk. Expand an existing disk by choosing its final size in GiB. Complete partitioning and filesystem changes inside the guest.
+- **Network** changes an adapter’s bridge, VLAN tag or cable state. Keep a console tab open in case network access drops. Guest IP configuration is separate.
+- **Snapshots** shows the recovery timeline. For a lab checkpoint choose **Manage lab…** to work with the complete set. Removing one member snapshot retires that checkpoint. Removing a created VM also retires its pending expiries, lab timers and whole-lab checkpoints. Name and describe a snapshot and optionally set expiry. Choose **Keep snapshot** to cancel a pending expiry or review all timers under **More tools → Schedules → One-time actions**. **Backups** shows archives by VM ID and offers restoration into a separate VM.
+- **Hardware → Remove this VM** requires a stopped, unprotected VM, review of disks and snapshots, a risk acknowledgement and the displayed confirmation phrase. Deletion permanently removes the VM and its owned volumes. It retains backups, saved logins and job history.
+
+Snapshots require storage support. A failed pre-task snapshot prevents that VM’s tasks. Snapshots are kept by default. Optional expiry is a single scheduled deletion of the matching snapshot. If the machine changes identity, the snapshot is replaced, protection is enabled or the 15-minute execution window passes, check Activity and the timer before reviewing again. Snapshot restore requires a stopped VM and separate confirmation because it replaces current state. RAM snapshots can start the VM automatically. Backups use snapshot-mode vzdump with Zstandard. Use **Backup recovery** for archive restoration, isolated restore checks and reviewed retention.
 
 Groups save explicit members and an optional credential override for runs selected through the group. Plans freeze exact targets, script versions and connection settings. Later edits cannot expand a plan; VM identity/disk changes invalidate execution.
 
@@ -343,6 +361,7 @@ API contracts were checked against the [Proxmox QEMU API source](https://github.
 - Human-readable reference: http://localhost:8088/api/docs
 - OpenAPI 3.0 JSON: http://localhost:8088/api/openapi.json
 - Read the lightweight inventory with `GET /api/simple/resources` and node details with `GET /api/state`.
+- POST an empty object to `/api/simple/topology` for bridge and guest addresses or `/api/simple/maintenance` for the map plus health findings. Both require the selected server header.
 - Check visible VM archives with `POST /api/simple/backup-coverage` and an empty JSON object. Use `POST /api/manage/plan` for the backup review and `POST /api/manage/run` for confirmation.
 - Review lab power changes with `POST /api/simple/labs/runs/{id}/power/plan` and confirm with `POST /api/simple/labs/runs/{id}/power/run`. See the [agent guide](static/llms.txt) for the server header, request fields and completion checks.
 - Job submission: `POST /api/jobs`

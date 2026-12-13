@@ -1,4 +1,4 @@
-"""Server-owned Guacamole handshake and bounded, browser-session-only transport."""
+"""Server-owned Guacamole and console sessions with bounded browser transport."""
 import os
 import re
 import secrets
@@ -10,6 +10,7 @@ from contextlib import contextmanager
 
 from flask import Response, jsonify, request, session
 from flask.sessions import SecureCookieSessionInterface
+from vm_console import WaitingForBuild
 
 
 class DashboardCookies(SecureCookieSessionInterface):
@@ -83,10 +84,11 @@ def input_batch(events):
 
 
 class Channel:
-    def __init__(self, owner, server_id):
+    def __init__(self, owner, server_id, *, console=False):
         self.owner = owner
         self.server_id = server_id
-        self.socket = socket.socket()
+        self.socket = None if console else socket.socket()
+        self.display = None
         self.lock = threading.Lock()
         self.write_lock = threading.Lock()
         self.input_at = self.seen = time.monotonic()
@@ -96,11 +98,43 @@ class Channel:
         return now - self.seen > 60 or now - self.input_at > 1200
 
     def close(self):
+        if self.display:
+            self.display.close()
+        if not self.socket:
+            return
         try:
             self.socket.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
         self.socket.close()
+
+    def connect_guest(self, data, resolve, prepared):
+        width, height = data.get('width'), data.get('height')
+        if not (type(width) is int and type(height) is int and 320 <= width <= 3840 and 240 <= height <= 2160):
+            raise ValueError('Invalid browser display size.')
+        kind, settings = resolve(data, prepared=prepared)
+        self.socket.settimeout(5)
+        self.socket.connect((os.environ.get('GUACD_HOST', '127.0.0.1'), 4822))
+        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        handshake(self.socket, kind, settings, width, height)
+        return dict(host=settings['hostname'], port=settings['port'])
+
+    def write(self, data):
+        with self.write_lock:
+            if self.display:
+                interactive = self.display.write(data)
+            else:
+                payload, interactive = input_batch(data.get('events'))
+                self.socket.sendall(payload)
+            if interactive:
+                self.input_at = self.seen
+
+    def read(self):
+        if self.display:
+            return self.display.read()
+        if not select.select([self.socket], [], [], .25)[0]:
+            return None
+        return self.socket.recv(262144)
 
 
 class BrowserSessions:
@@ -181,9 +215,9 @@ class BrowserSessions:
                 return result
         return None
 
-    def open(self, owner, data, resolve):
+    def open(self, owner, data, resolve, console=None):
         token = secrets.token_urlsafe(32)
-        channel = Channel(owner, request.headers.get('X-Proxmate-Server'))
+        channel = Channel(owner, request.headers.get('X-Proxmate-Server'), console=console is not None)
         with self.lock:
             # Leave at least half the HTTP workers available for other dashboard traffic.
             if len(self.channels) >= 4:
@@ -195,21 +229,26 @@ class BrowserSessions:
                 threading.Thread(target=self.reap, daemon=True).start()
         try:
             with self.selected_server(channel.server_id):
-                kind, settings = resolve(data, prepared=self.take_listener(channel, data))
-                width, height = data.get('width'), data.get('height')
-                if not (type(width) is int and type(height) is int and 320 <= width <= 3840 and 240 <= height <= 2160):
-                    raise ValueError('Invalid browser display size.')
-                channel.socket.settimeout(5)
-                channel.socket.connect((os.environ.get('GUACD_HOST', '127.0.0.1'), 4822))
-                channel.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                handshake(channel.socket, kind, settings, width, height)
+                if console:
+                    channel.display, details = console.connect(data, channel.server_id)
+                else:
+                    details = channel.connect_guest(data, resolve, self.take_listener(channel, data))
+                with self.lock:
+                    if token not in self.channels:
+                        channel.close()
+                        return jsonify(error='Session ended. Sign in again.'), 410
                 channel.seen = channel.input_at = time.monotonic()
+        except WaitingForBuild:
+            self.discard(token)
+            return jsonify(waiting=True), 202
         except Exception as exc:
             self.discard(token)
             if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError):
                 raise
+            if console:
+                return jsonify(error='The display is unavailable. Check the VM and Proxmox connection.'), 502
             return jsonify(error='Could not open the browser gateway. Check guacd and guest connectivity.'), 502
-        return jsonify(channel=token, host=settings['hostname'], port=settings['port'])
+        return jsonify(channel=token, **details)
 
     def exchange(self, op, owner, data):
         token = data.get('channel')
@@ -225,21 +264,16 @@ class BrowserSessions:
             self.discard(token)
             return jsonify(error='Session expired. Connect again.'), 410
         channel.seen = time.monotonic()
-        sock = channel.socket
         try:
             if op == 'write':
-                payload, interactive = input_batch(data.get('events'))
-                if interactive:
-                    channel.input_at = channel.seen
-                with channel.write_lock:
-                    sock.sendall(payload)
+                channel.write(data)
                 return '', 204
             if not channel.lock.acquire(blocking=False):
                 return jsonify(error='A session read is already pending.'), 409
             try:
-                if not select.select([sock], [], [], .25)[0]:
+                chunk = channel.read()
+                if chunk is None:
                     return '', 204
-                chunk = sock.recv(262144)
                 if chunk:
                     return Response(chunk, mimetype='application/octet-stream')
             finally:
@@ -247,10 +281,12 @@ class BrowserSessions:
         except (OSError, ValueError):
             pass
         self.discard(token)
+        if channel.display:
+            return jsonify(error='The console closed. Reconnect when the VM is running.'), 410
         return jsonify(error='The remote connection closed. Check your guest login and network.'), 410
 
 
-def register(app, server, resolve):
+def register(app, server, resolve, console=None):
     app.session_interface = DashboardCookies()
     sessions = BrowserSessions(server)
 
@@ -260,8 +296,10 @@ def register(app, server, resolve):
         if not owner or not session.get('admin') or owner != request.headers.get('X-CSRF-Token'):
             return jsonify(error='Sign in to Proxmate and reopen the session.'), 401
         data = request.get_json()
-        if not isinstance(data, dict) or op not in ('prepare','open','read','write','close'):
+        if not isinstance(data, dict) or op not in ('prepare','open','console','read','write','close'):
             return jsonify(error='Invalid session request.'), 400
+        if op == 'console' and console is not None:
+            return sessions.open(owner, data, resolve, console)
         if op == 'prepare':
             return sessions.prepare(owner, data, resolve)
         if op == 'open':

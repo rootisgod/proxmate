@@ -22,7 +22,7 @@ function acceptActivityFeed(feed){
 
 function jobLabel(job){
   if(job.display_name)return job.display_name;
-  if(job.action==='lab-power')return job.operation==='shutdown'?'Shut down lab':'Start lab';
+  if(job.action==='lab-power')return {start:'Start lab',shutdown:'Shut down lab',restart:'Restart lab'}[job.operation];
   if(job.action==='simple')return 'Build machine';
   return String(job.operation||job.action).replaceAll('-',' ').replace(/^./,c=>c.toUpperCase());
 }
@@ -32,7 +32,7 @@ function jobTarget(job){
   const targets=job.targets?.length?job.targets:[job.target||{}];
   const lines=targets.map(t=>[t.name||t.label||t.filename||t.archive,t.node,t.vmid?'VM '+t.vmid:'',
     t.source?'From VM '+t.source:''].filter(Boolean).join(' · '));
-  const name=job.action==='lab-power'?esc(job.target.name):'';
+  const name=['lab-power','lab-maintenance'].includes(job.action)?esc(job.target.name):'';
   if(lines.length===1)return (name?name+'<small>':'')+esc(lines[0]||'—')+(name?'</small>':'');
   return '<details><summary>'+(name?name+' · ':'')+lines.length+' machines</summary>'+lines.map(line=>'<small>'+esc(line)+'</small>').join('')+'</details>';
 }

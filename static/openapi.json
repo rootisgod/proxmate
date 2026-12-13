@@ -3,7 +3,7 @@
   "info": {
     "title": "Proxmate API",
     "version": "0.6.0",
-    "description": "Single-admin LAN API. Supply request bodies as JSON objects. Other JSON types return HTTP 400. Configuration writes are immediate. Infrastructure actions run in a serialized durable queue. Guest management requires reviewing a frozen plan, then confirming its ID. No automatic retries or rollback."
+    "description": "Single-admin LAN API. Supply request bodies as JSON objects except for binary ISO chunks. Other JSON types return HTTP 400. Configuration writes are immediate. Infrastructure actions run in a serialized durable queue. Guest management requires reviewing a frozen plan, then confirming its ID. No automatic retries or rollback."
   },
   "externalDocs": {
     "description": "Guided provisioning and lab packs for agents",
@@ -111,7 +111,10 @@
         }
       },
       "InstallerCheck": {"type": "object", "required": ["node", "source", "os", "status", "detail", "checked_at"], "properties": {"node": {"type": "string"}, "source": {"type": "string"}, "os": {"type": "string"}, "detail": {"type": "string"}, "agent_iso": {"type": "string"}, "release": {"type": "string"}, "kind": {"type": "string"}, "status": {"type": "string", "enum": ["verified", "failed", "missing"]}, "checked_at": {"type": "number", "description": "Unix timestamp in seconds"}, "install_sources": {"type": "array", "items": {"type": "string"}}, "editions": {"type": "array", "items": {"type": "object", "properties": {"index": {"type": "integer"}, "label": {"type": "string"}, "build": {"type": "string"}, "language": {"type": "string"}, "compatible": {"type": "boolean"}, "reason": {"type": "string", "nullable": true}}}}}},
-      "IsoInventory": {"type": "object", "required": ["nodes", "node", "files", "warnings", "driver_isos", "ssh_configured"], "properties": {"node": {"type": "string", "nullable": true}, "nodes": {"type": "array", "items": {"type": "object", "properties": {"node": {"type": "string"}, "status": {"type": "string"}}}}, "files": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "location": {"type": "string"}, "family": {"type": "string"}, "storage": {"type": "string", "nullable": true}, "bytes": {"type": "integer", "nullable": true}, "revision": {"type": "string", "nullable": true}, "check": {"$ref": "#/components/schemas/InstallerCheck"}}}}, "warnings": {"type": "array", "items": {"type": "string"}}, "driver_isos": {"type": "array", "items": {"type": "string"}}, "ssh_configured": {"type": "boolean"}, "recommended": {"type": "object", "description": "Suggested source ID by OS for bounded installer checks.", "additionalProperties": {"type": "string"}}}},
+      "IsoInventory": {"type": "object", "required": ["nodes", "node", "files", "warnings", "driver_isos", "ssh_configured", "destinations", "downloads"], "properties": {"node": {"type": "string", "nullable": true}, "nodes": {"type": "array", "items": {"type": "object", "properties": {"node": {"type": "string"}, "status": {"type": "string"}}}}, "files": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "location": {"type": "string"}, "family": {"type": "string"}, "storage": {"type": "string", "nullable": true}, "bytes": {"type": "integer", "nullable": true}, "revision": {"type": "string", "nullable": true}, "check": {"$ref": "#/components/schemas/InstallerCheck"}}}}, "warnings": {"type": "array", "items": {"type": "string"}}, "driver_isos": {"type": "array", "items": {"type": "string"}}, "ssh_configured": {"type": "boolean"}, "destinations": {"type":"array","items":{"type":"object","properties":{"storage":{"type":"string"},"available_bytes":{"type":"integer","nullable":true}}}}, "downloads": {"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"origin":{"type":"string"},"published_sha256":{"type":"boolean"}}}}, "recommended": {"type": "object", "description": "Suggested source ID by OS for bounded installer checks.", "additionalProperties": {"type": "string"}}}},
+      "IsoStage": {"type":"object","required":["upload_id","filename","size","offset","chunk_size","sha256"],"properties":{"upload_id":{"type":"string"},"filename":{"type":"string"},"size":{"type":"integer","minimum":32774,"maximum":17179869184},"offset":{"type":"integer"},"chunk_size":{"type":"integer"},"sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$","nullable":true}}},
+      "IsoPlan": {"type":"object","required":["operation","node"],"properties":{"operation":{"type":"string","enum":["upload","download","checksum","delete"]},"node":{"type":"string"},"source":{"type":"string"},"upload_id":{"type":"string"},"storage":{"type":"string"},"sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$","nullable":true}}},
+      "IsoReview": {"type":"object","required":["id","operation","node","filename","dangerous"],"properties":{"id":{"type":"string"},"server_id":{"type":"string"},"node":{"type":"string"},"source":{"type":"string"},"operation":{"type":"string","enum":["iso-upload","iso-download","iso-checksum","iso-delete"]},"filename":{"type":"string"},"url":{"type":"string"},"size":{"type":"integer"},"revision":{"type":"string"},"volume":{"type":"string"},"storage":{"type":"string"},"dangerous":{"type":"boolean"},"confirmation":{"type":"string"},"sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$","nullable":true},"published_sha256":{"type":"boolean"},"supplied_sha256":{"type":"boolean"}}},
       "LabAuthorMachine": {
         "type": "object", "required": ["key","os","source"], "additionalProperties": false,
         "properties": {
@@ -195,6 +198,11 @@
           }
         }
       },
+      "MaintenanceTimer": {"type":"object","required":["id","scope","label","due","enabled"],"properties":{"id":{"type":"string"},"scope":{"type":"string"},"label":{"type":"string"},"due":{"type":"number"},"enabled":{"type":"boolean"},"job_id":{"type":"string"},"outcome":{"type":"string"}}},
+      "LabMaintenanceState": {"type":"object","required":["run_id","server_id","checkpoints","timers"],"properties":{"server_id":{"type":"string"},"run_id":{"type":"string"},"checkpoints":{"type":"array","items":{"type":"object","required":["id","created","snapshot","description"],"properties":{"id":{"type":"string"},"created":{"type":"number"},"snapshot":{"type":"string"},"description":{"type":"string"}}}},"timers":{"type":"array","items":{"$ref":"#/components/schemas/MaintenanceTimer"}}}},
+      "LabMaintenanceInput": {"type":"object","required":["operation"],"properties":{"operation":{"type":"string","enum":["checkpoint","restore-checkpoint","delete-checkpoint","auto-shutdown","expire-lab","delete-lab"]},"snapshot":{"type":"string","maxLength":40},"description":{"type":"string","maxLength":1000},"checkpoint_id":{"type":"string"},"after_hours":{"type":"integer","minimum":1,"maximum":8760}},"additionalProperties":false},
+      "LabMaintenanceReview": {"type":"object","required":["id","operation","server_id","run_id","name","machines","dangerous","expires"],"properties":{"server_id":{"type":"string"},"run_id":{"type":"string"},"id":{"type":"string"},"operation":{"type":"string","enum":["checkpoint","restore-checkpoint","delete-checkpoint","auto-shutdown","expire-lab","delete-lab"]},"machines":{"type":"array","items":{"type":"object","required":["key","name","node","vmid","action"],"properties":{"name":{"type":"string"},"key":{"type":"string"},"vmid":{"type":"integer"},"node":{"type":"string"},"action":{"type":"string","enum":["checkpoint","restore-checkpoint","delete-checkpoint","auto-shutdown","expire-lab","delete-lab","existing","removed"]},"status":{"type":"string"},"disks":{"type":"array","items":{"type":"string"}},"snapshots":{"type":"array","items":{"type":"string"}}}}},"expires":{"type":"number"},"due":{"type":"number"},"dangerous":{"type":"boolean"},"confirmation":{"type":"string"},"name":{"type":"string"},"snapshot":{"type":"string"},"description":{"type":"string"}}},
+      "LabSetupHints": {"type":"object","required":["run_id","server_id","pack_id","bindings"],"properties":{"server_id":{"type":"string"},"run_id":{"type":"string"},"pack_id":{"type":"string"},"bindings":{"type":"object","additionalProperties":{"type":"object","properties":{"name":{"type":"string"},"node":{"type":"string"},"bridge":{"type":"string"},"storage":{"type":"string"},"iso_storage":{"type":"string"},"source":{"type":"string"},"template_id":{"oneOf":[{"type":"integer"},{"type":"string"}]},"agent_iso":{"type":"string"},"dns_from":{"type":"string"}}}}}},
       "LabPowerReview": {
         "type": "object",
         "required": ["id","expires","run_id","server_id","name","operation","machines"],
@@ -204,7 +212,7 @@
           "run_id": {"type":"string"},
           "server_id": {"type":"string"},
           "name": {"type":"string"},
-          "operation": {"type":"string","enum":["start","shutdown"]},
+          "operation": {"type":"string","enum":["start","shutdown","restart"]},
           "machines": {
             "type":"array","description":"Every role in power order. Existing script targets are excluded from execution.",
             "items":{
@@ -215,34 +223,24 @@
                 "node":{"type":"string"},
                 "vmid":{"type":"integer"},
                 "status":{"type":"string","enum":["running","stopped"],"description":"Current power state. Omitted for existing script targets."},
-                "action":{"type":"string","enum":["start","shutdown","unchanged","existing"]}
+                "action":{"type":"string","enum":["start","shutdown","restart","unchanged","existing"]}
               }
             }
           }
         }
       },
+      "MappedMachine": {"type":"object","required":["node","vmid","name","status","networks","other_addresses","agent","config_status"],"properties":{"node":{"type":"string"},"vmid":{"type":"integer"},"name":{"type":"string"},"status":{"type":"string"},"platform":{"type":"string","nullable":true},"tags":{"type":"array","items":{"type":"string"}},"networks":{"type":"array","items":{"type":"object","required":["slot","bridge","vlan","connected","mac","addresses","conflicts"],"properties":{"slot":{"type":"string"},"model":{"type":"string"},"mac":{"type":"string"},"bridge":{"type":"string"},"vlan":{"type":"string"},"trunks":{"type":"string"},"connected":{"type":"boolean"},"firewall":{"type":"boolean"},"addresses":{"type":"array","items":{"type":"string"}},"conflicts":{"type":"array","items":{"type":"integer"}}}}},"other_addresses":{"type":"array","items":{"type":"string"}},"agent":{"type":"string","enum":["responding","disabled","unavailable","unknown","stopped"]},"config_status":{"type":"string","enum":["checked","unavailable","offline"]}}},
+      "NetworkMap": {"type":"object","required":["server_id","checked_at","nodes","bridges","machines","conflicts","warnings"],"properties":{"server_id":{"type":"string"},"checked_at":{"type":"number"},"nodes":{"type":"array","items":{"type":"string"}},"bridges":{"type":"array","items":{"type":"object","properties":{"node":{"type":"string"},"bridge":{"type":"string"},"active":{"type":"boolean","nullable":true},"vlan_aware":{"type":"boolean","nullable":true},"addresses":{"type":"array","items":{"type":"string"}}}}},"machines":{"type":"array","items":{"$ref":"#/components/schemas/MappedMachine"}},"conflicts":{"type":"array","items":{"type":"object","properties":{"node":{"type":"string"},"bridge":{"type":"string"},"vlan":{"type":"string"},"kind":{"type":"string","enum":["ip","mac"]},"value":{"type":"string"},"peers":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"vmid":{"type":"integer"},"slot":{"type":"string"}}}}}}},"warnings":{"type":"array","items":{"type":"object","properties":{"node":{"type":"string"},"detail":{"type":"string"}}}}}},
+      "HealthFinding": {"type":"object","required":["category","level","title","detail"],"properties":{"category":{"type":"string","enum":["jobs","access","storage","network","labs","snapshots","backups"]},"level":{"type":"string","enum":["urgent","review","unknown","info"]},"title":{"type":"string"},"detail":{"type":"string"},"node":{"type":"string"},"vmid":{"type":"integer"},"name":{"type":"string"},"tab":{"type":"string"},"view":{"type":"string"},"job_id":{"type":"string"},"due":{"type":"number"},"updated":{"type":"number"}}},
+      "HealthReport": {"allOf":[{"$ref":"#/components/schemas/NetworkMap"},{"type":"object","required":["findings","counts","storage","backups","coverage"],"properties":{"findings":{"type":"array","items":{"$ref":"#/components/schemas/HealthFinding"}},"counts":{"type":"object","properties":{"urgent":{"type":"integer"},"review":{"type":"integer"},"info":{"type":"integer"},"unknown":{"type":"integer"}}},"storage":{"type":"array","items":{"type":"object","properties":{"storage":{"type":"string"},"node":{"type":"string"},"total":{"type":"integer"},"used":{"type":"integer"},"percent":{"type":"number"},"shared":{"type":"boolean"}}}},"backups":{"type":"object","properties":{"found":{"type":"integer"},"missing":{"type":"integer"},"unknown":{"type":"integer"}}},"coverage":{"$ref":"#/components/schemas/VMBackupCoverage"}}}]},
+      "BackupCoverageNode": {"type":"object","required":["node","status","stores"],"properties":{"node":{"type":"string"},"status":{"type":"string","enum":["complete","partial","unavailable","unconfigured"]},"stores":{"type":"array","items":{"type":"object","required":["storage","status"],"properties":{"storage":{"type":"string"},"status":{"type":"string","enum":["checked","offline","unavailable"]}}}}}},
       "VMBackupCoverage": {
         "type":"object",
         "required":["server_id","checked_at","nodes","machines"],
         "properties":{
           "server_id":{"type":"string"},
           "checked_at":{"type":"number","description":"Unix seconds at the end of the scan."},
-          "nodes":{
-            "type":"array","items":{
-              "type":"object","required":["node","status","stores"],
-              "properties":{
-                "node":{"type":"string"},
-                "status":{"type":"string","enum":["complete","partial","unavailable","unconfigured"]},
-                "stores":{"type":"array","items":{
-                  "type":"object","required":["storage","status"],
-                  "properties":{
-                    "storage":{"type":"string"},
-                    "status":{"type":"string","enum":["checked","offline","unavailable"]}
-                  }
-                }}
-              }
-            }
-          },
+          "nodes":{"type":"array","items":{"$ref":"#/components/schemas/BackupCoverageNode"}},
           "machines":{
             "type":"array","description":"QEMU VMs excluding templates. An archive with the same VM ID does not prove identity or recoverability.",
             "items":{
@@ -269,7 +267,7 @@
       "LabRun": {
         "type": "object",
         "required": ["id","name","pack_id","machines","status"],
-        "properties": {"id":{"type":"string"},"name":{"type":"string"},"pack_id":{"type":"string"},"server_id":{"type":"string"},"created":{"type":"number"},"status":{"type":"string"},"machines":{"type":"array","items":{"type":"object","required":["key","after","name","node","vmid","job_id","url","status","owned"],"properties":{"key":{"type":"string"},"after":{"type":"array","items":{"type":"string"}},"name":{"type":"string"},"node":{"type":"string"},"vmid":{"type":"integer"},"job_id":{"type":"string"},"url":{"type":"string"},"status":{"type":"string","description":"Per-machine guided job status, including pending while awaiting a prerequisite and blocked when a prerequisite failed."},"dns_from":{"type":"string","description":"Controller key bound to this member for this deployment."},"owned":{"type":"boolean","description":"Creation has been recorded for a provisioned machine. Existing targets always report false."},"mode":{"type":"string","enum":["create","existing"]}}}},"existing":{"type":"boolean","description":"Contains one or more in-place Operations jobs."}}
+        "properties": {"id":{"type":"string"},"name":{"type":"string"},"pack_id":{"type":"string"},"server_id":{"type":"string"},"created":{"type":"number"},"status":{"type":"string"},"shutdown_at":{"type":"number","description":"Pending shutdown in Unix seconds."},"expires_at":{"type":"number","description":"Pending destructive expiry in Unix seconds."},"removed":{"type":"array","items":{"type":"string"},"description":"Roles removed by approved cleanup."},"retired_at":{"type":"number","description":"Unix time at complete removal."},"machines":{"type":"array","items":{"type":"object","required":["key","after","name","node","vmid","job_id","url","status","owned"],"properties":{"key":{"type":"string"},"after":{"type":"array","items":{"type":"string"}},"name":{"type":"string"},"node":{"type":"string"},"vmid":{"type":"integer"},"job_id":{"type":"string"},"url":{"type":"string"},"status":{"type":"string","description":"Per-machine guided job status, including pending while awaiting a prerequisite and blocked when a prerequisite failed."},"dns_from":{"type":"string","description":"Controller key bound to this member for this deployment."},"owned":{"type":"boolean","description":"Creation has been recorded for a provisioned machine. Existing targets always report false."},"mode":{"type":"string","enum":["create","existing"]}}}},"existing":{"type":"boolean","description":"Contains one or more in-place Operations jobs."}}
       },
       "linux-template": {
         "type": "object",
@@ -1025,6 +1023,10 @@
           "confirmed"
         ]
       },
+      "MachineIdentity": {
+        "type":"object","required":["node","vmid","identity"],
+        "properties":{"node":{"type":"string"},"vmid":{"type":"integer","minimum":100},"identity":{"type":"string","description":"From POST /api/simple/machine."}}
+      },
       "ManagementPlanRequest": {
         "type": "object",
         "properties": {
@@ -1038,6 +1040,7 @@
               "stop",
               "resize",
               "backup",
+              "restart","settings","boot-order","network","media","add-disk","expand-disk","delete-vm","delete-snapshot",
               "snapshot",
               "restore"
             ]
@@ -1077,8 +1080,23 @@
             "type": "string",
             "description": "Required for backup. Choose a storage ID that supports backups on every target node."
           },
-          "snapshot": {
-            "type": "string"
+          "identity":{"type":"string","description":"Pass the machine identity for a single-VM action."},
+          "revision":{"type":"string","description":"For machine edits, pass hardware.revision to reject stale settings."},
+          "snapshot":{"type":"string","description":"Required for restore and delete-snapshot. Optional name for snapshot. Use up to 40 characters starting with a letter."},
+          "description":{"type":"string","maxLength":1000,"description":"Optional snapshot note."},
+          "expires_in_hours":{"type":"integer","minimum":0,"maximum":8760,"default":0,"description":"Snapshot retention. Zero keeps it indefinitely."},
+          "settings":{
+            "type":"object","additionalProperties":false,
+            "description":"Single-VM changes. settings accepts a subset of name, tags, description and onboot. boot-order uses order. network uses slot, bridge, vlan and connected. media uses slot and iso. add-disk uses slot, storage and size_gib. expand-disk uses slot and size_gib.",
+            "properties":{
+              "name":{"type":"string","maxLength":63},"tags":{"type":"array","items":{"type":"string"},"maxItems":50,"uniqueItems":true},
+              "description":{"type":"string","maxLength":8192},"onboot":{"type":"boolean"},
+              "order":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string"}},
+              "slot":{"type":"string"},"bridge":{"type":"string"},
+              "vlan":{"type":"integer","nullable":true,"minimum":1,"maximum":4094,"description":"Null clears tagging."},
+              "connected":{"type":"boolean"},"iso":{"type":"string","nullable":true,"description":"Proxmox volume ID. Null ejects."},
+              "storage":{"type":"string"},"size_gib":{"type":"integer","minimum":1,"maximum":65536,"description":"Final disk capacity in GiB."}
+            }
           }
         },
         "required": [
@@ -1088,6 +1106,7 @@
       "RunPlan": {
         "type": "object",
         "properties": {
+          "confirmation":{"type":"string","description":"When the review returns a confirmation phrase, supply it exactly after the operator approves."},
           "plan_id": {
             "type": "string"
           },
@@ -1715,7 +1734,7 @@
             "type": "object",
             "description": "Non-secret target identifiers. Request playbooks and inventory are omitted."
           },
-          "operation": {"type":"string","description":"For lab-power jobs this is start or shutdown."},
+          "operation": {"type":"string","description":"For lab-power jobs this is start, restart or shutdown."},
           "server_id": {"type":"string","nullable":true},
           "lab_run_id": {"type":"string","description":"Original deployment ID on a lab power job."},
           "targets": {"type":"array","description":"Changed targets requested in a lab power job.","items":{
@@ -1869,6 +1888,12 @@
       "post": {"summary":"Inspect and save a portable lab ZIP","description":"No guest jobs are created. Imports are scoped to the selected server. Repeating identical ZIP bytes returns the existing pack.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["archive"],"properties":{"archive":{"type":"string","format":"byte","description":"Base64-encoded ZIP. Maximum decoded size 2 MiB."}},"additionalProperties":false}}}},"responses":{"200":{"description":"Inspect and save a portable lab ZIP","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabInspection"}}}},"400":{"description":"Invalid input or resource unavailable"},"401":{"description":"Administrator authentication required"},"409":{"description":"Server disconnected or pin no longer matches"}}}
     },
     "/api/simple/media": {"get": {"summary": "Discover node and mounted installation media", "parameters": [{"name": "node", "in": "query", "schema": {"type": "string"}, "description": "Online node. Defaults to the first online node."}], "responses": {"200": {"description": "ISO candidates and any recently recorded checks", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IsoInventory"}}}}, "400": {"description": "Invalid node"}, "401": {"description": "Authentication required"}}}},
+    "/api/simple/media/uploads": {"post":{"summary":"Stage an ISO for 30 idle minutes. File bytes are discarded on restart.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["filename","size"],"properties":{"filename":{"type":"string"},"size":{"type":"integer","minimum":32774,"maximum":17179869184},"sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$","nullable":true}}}}}},"responses":{"201":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/IsoStage"}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"}}}},
+    "/api/simple/media/uploads/{upload_id}/chunk": {"post":{"summary":"Append up to chunk_size bytes, or replay the identical last chunk at the same offset.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}},{"name":"upload_id","in":"path","required":true,"schema":{"type":"string"}},{"name":"X-Upload-Offset","in":"header","required":true,"schema":{"type":"integer","minimum":0}}],"requestBody":{"required":true,"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}},"responses":{"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/IsoStage"}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"},"413":{"description":"Chunk exceeds 4 MiB"},"415":{"description":"Raw octet stream required"}}}},
+    "/api/simple/media/uploads/{upload_id}/cancel": {"post":{"summary":"Discard an unsubmitted upload","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}},{"name":"upload_id","in":"path","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{}}}}},"responses":{"200":{"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"cancelled":{"type":"boolean"}}}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"}}}},
+    "/api/simple/media/usage": {"post":{"summary":"Check guest, template and snapshot attachments for the exact file id.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["node","source"],"properties":{"node":{"type":"string"},"source":{"type":"string"}}}}}},"responses":{"200":{"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"node":{"type":"string"},"source":{"type":"string"},"filename":{"type":"string"},"size":{"type":"integer"},"storage":{"type":"string"},"revision":{"type":"string","nullable":true},"can_delete":{"type":"boolean"},"reason":{"type":"string"},"users":{"type":"array","items":{"type":"object","properties":{"node":{"type":"string"},"vmid":{"type":"integer"},"name":{"type":"string"},"template":{"type":"boolean"},"slot":{"type":"string"},"state":{"type":"string"}}}}}}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"}}}},
+    "/api/simple/media/plan": {"post":{"summary":"Review an ISO operation. Upload needs storage and upload_id. Download needs storage and catalog source. Checksum and delete need an existing source id.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/IsoPlan"}}}},"responses":{"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/IsoReview"}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"}}}},
+    "/api/simple/media/run": {"post":{"summary":"Confirm the reviewed operation within 30 minutes. Delete requires risk_confirmed and the exact filename as confirmation.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["plan_id","confirmed"],"properties":{"plan_id":{"type":"string"},"confirmed":{"type":"boolean","enum":[true]},"risk_confirmed":{"type":"boolean"},"confirmation":{"type":"string"}}}}}},"responses":{"202":{"description":"Queued or already accepted","content":{"application/json":{"schema":{"type":"object","required":["id","url"],"properties":{"id":{"type":"string"},"url":{"type":"string"}}}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"}}}},
     "/api/simple/media/verify": {"post": {"summary": "Check one installer and its guided setup prerequisites", "parameters": [{"name": "X-Proxmate-Server", "in": "header", "required": true, "schema": {"type": "string"}}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["node", "source", "os"], "additionalProperties": false, "properties": {"node": {"type": "string"}, "source": {"type": "string"}, "os": {"type": "string", "enum": ["windows", "ubuntu", "debian", "rocky"]}, "agent_iso": {"type": "string", "description": "Listed Proxmox VirtIO ISO, for Windows only."}}}}}}, "responses": {"200": {"description": "Inspection result. No job is queued.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InstallerCheck"}}}}, "400": {"description": "Invalid input or ISO unavailable"}, "401": {"description": "Authentication required"}, "409": {"description": "Disconnected or stale selected server"}, "429": {"description": "Two checks already running"}}}},
     "/api/simple/recipes/{id}/lab-source": {"get": {"summary": "Get portable machine settings and editable frozen steps from a saved build", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Portable original with public inputs", "content": {"application/json": {"schema": {"type": "object", "required": ["base_recipe_id", "os", "source", "settings", "tasks"], "properties": {"base_recipe_id": {"type": "string"}, "os": {"type": "string"}, "source": {"type": "object"}, "settings": {"type": "object"}, "tasks": {"type": "array", "items": {"type": "object"}}}}}}}, "400": {"description": "Unknown build or no portable snapshot"}, "401": {"description": "Authentication required"}}}},
     "/api/simple/labs/packs": {
@@ -1921,17 +1946,21 @@
     "/api/simple/labs/runs/{id}": {
       "get": {"summary":"Read lab deployment status","description":"Follow each job URL for installation and guest task results.","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Read lab deployment status","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabRun"}}}},"400":{"description":"Invalid input or resource unavailable"},"401":{"description":"Administrator authentication required"},"404":{"description":"Deployment unavailable on this server"}}}
     },
+    "/api/simple/labs/runs/{id}/setup": {"get":{"summary":"Get previous placement for fresh deployment. Excludes existing targets, logins and VM IDs.","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Server-bound deployment","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabSetupHints"}}}},"400":{"description":"Definition or role unavailable"},"401":{"description":"Sign in required"},"404":{"description":"Deployment not found"}}}},
+    "/api/simple/labs/runs/{id}/maintenance": {"get":{"summary":"List checkpoint records and timers. A review rechecks current Proxmox state.","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Server-bound deployment","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabMaintenanceState"}}}},"400":{"description":"Definition or role unavailable"},"401":{"description":"Sign in required"},"404":{"description":"Deployment not found"}}}},
+    "/api/simple/labs/runs/{id}/maintenance/plan": {"post":{"summary":"Review one lab action. Checkpoint accepts snapshot and description. Restore or delete a checkpoint by checkpoint_id. Both timer operations need after_hours. Delete requires stopped machines.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabMaintenanceInput"}}}},"responses":{"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LabMaintenanceReview"}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"404":{"description":"Unknown deployment"},"409":{"description":"Changed server, deployment, ownership, power or protection state"}}}},
+    "/api/simple/labs/runs/{id}/maintenance/run": {"post":{"summary":"Confirm once within 30 minutes. Dangerous plans also require risk_confirmed true and the exact confirmation string.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["plan_id","confirmed"],"properties":{"plan_id":{"type":"string"},"confirmed":{"type":"boolean","enum":[true]},"risk_confirmed":{"type":"boolean"},"confirmation":{"type":"string"}},"additionalProperties":false}}}},"responses":{"202":{"description":"Queued job or scheduled timer. Repeated confirmation returns the same ID.","content":{"application/json":{"schema":{"oneOf":[{"type":"object","required":["id","url"],"properties":{"id":{"type":"string"},"url":{"type":"string"}}},{"type":"object","required":["timer"],"properties":{"timer":{"$ref":"#/components/schemas/MaintenanceTimer"}}}]}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"}}}},
     "/api/simple/labs/runs/{id}/power/plan": {
       "post": {
-        "summary": "Review startup or graceful shutdown for one successful lab deployment",
-        "description": "Checks current power states and recorded creation identities. Startup follows the frozen dependency order. Shutdown reverses it. Existing script targets are untouched. No jobs are submitted. A review expires in 30 minutes. A null id means no changes are needed.",
+        "summary": "Review startup, restart or graceful shutdown for one successful lab deployment",
+        "description": "Checks current power states and recorded creation identities. Startup follows the frozen dependency order. Shutdown reverses it. Restart cycles only previously running guests in those two orders. Existing script targets are untouched. No jobs are submitted. A review expires in 30 minutes. A null id means no changes are needed.",
         "parameters": [
           {"name":"id","in":"path","required":true,"schema":{"type":"string"}},
           {"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}
         ],
         "requestBody": {"required":true,"content":{"application/json":{
           "schema":{"type":"object","additionalProperties":false,"required":["operation"],
-            "properties":{"operation":{"type":"string","enum":["start","shutdown"]}}},
+            "properties":{"operation":{"type":"string","enum":["start","shutdown","restart"]}}},
           "example":{"operation":"start"}
         }}},
         "responses": {
@@ -2642,6 +2671,9 @@
                     "operation":{"type":"string"},
                     "targets":{"type":"array","items":{"type":"object"}},
                     "dangerous":{"type":"boolean"},
+                    "confirmation":{"type":"string","description":"Additional typed confirmation required for delete-vm."},
+                    "changes":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"before":{"type":"string"},"after":{"type":"string"}}}},
+                    "notes":{"type":"array","items":{"type":"string"}},
                     "settings":{"type":"object","properties":{
                       "backup_storage":{"type":"string"},
                       "backup_destinations":{"type":"array","description":"Backup review only. Free space is a point-in-time reading. Shared capacity can appear on several nodes.","items":{
@@ -2753,6 +2785,7 @@
       ],
       "get": {
         "summary": "List current VM snapshots",
+        "description":"Ignore the current pseudo-entry when picking a snapshot. Automatic expiry includes expires_at (epoch seconds) and timer_id. A matching recorded lab checkpoint has a checkpoint object with id, run_id and lab name. Use a lab review for coordinated restore.",
         "responses": {
           "200": {
             "description": "Snapshots",
@@ -4012,6 +4045,8 @@
         }
       }
     },
+    "/api/simple/topology": {"post":{"summary":"Report bridge, VLAN and address observations for QEMU machines. No actions run.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{},"additionalProperties":false}}}},"responses":{"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/NetworkMap"}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"},"429":{"description":"Too many simultaneous inventory checks"},"502":{"description":"Could not read inventory"}}}},
+    "/api/simple/maintenance": {"post":{"summary":"Report network observations and read-only checks of storage, guest state, backups, snapshots and jobs.","parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{},"additionalProperties":false}}}},"responses":{"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HealthReport"}}}},"400":{"description":"Invalid request or stale review"},"401":{"description":"Authentication required"},"409":{"description":"Disconnected or stale selected server"},"429":{"description":"Too many simultaneous inventory checks"},"502":{"description":"Could not read inventory"}}}},
     "/api/simple/backup-coverage": {
       "post": {
         "summary": "Check for visible QEMU backup archives on each VM's node",
@@ -4041,6 +4076,32 @@
         }
       }
     },
+    "/api/simple/timers":{
+      "get":{"summary":"List local maintenance timers for the selected server","responses":{
+        "200":{"description":"Newest due date first. Each row includes id, scope, label, due (epoch seconds), enabled and optional outcome or job_id.","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/MaintenanceTimer"}}}}}
+      }}
+    },
+    "/api/simple/timers/cancel":{
+      "post":{"summary":"Cancel a pending one-off maintenance action before it queues",
+        "parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["id","confirmed"],"properties":{"id":{"type":"string"},"confirmed":{"type":"boolean","enum":[true]}}}}}},
+        "responses":{"200":{"description":"Disabled timer"},"400":{"description":"Invalid confirmation or timer no longer pending"},"409":{"description":"Server selection changed"}}
+      }
+    },
+    "/api/simple/machine/options":{
+      "post":{"summary":"Discover edit choices on one verified VM’s node",
+        "parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/MachineIdentity"},{"type":"object","required":["for"],"properties":{"for":{"type":"string","enum":["media","network","add-disk","restore-backup"]}}}]}}}},
+        "responses":{"200":{"description":"isos[].volid for media, network[].iface for bridges, storage[] with avail in bytes for disk allocation and restore. The restore response also contains next_id."},"400":{"description":"Invalid choice or changed VM"},"409":{"description":"Server selection changed"}}
+      }
+    },
+    "/api/simple/machine/metrics":{
+      "post":{"summary":"Read averaged Proxmox history for the VM ID",
+        "parameters":[{"name":"X-Proxmate-Server","in":"header","required":true,"schema":{"type":"string"}}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/MachineIdentity"},{"type":"object","properties":{"timeframe":{"type":"string","enum":["hour","day","week","month","year"],"default":"hour"}}}]}}}},
+        "responses":{"200":{"description":"Timeframe and ascending samples. time is Unix seconds, cpu a fraction, maxcpu a count, mem and maxmem bytes, diskread, diskwrite, netin and netout bytes per second. Null means unavailable."},"400":{"description":"Invalid timeframe or VM identity"},"409":{"description":"Server selection changed"}}
+      }
+    },
     "/api/simple/machine": {
       "post": {
         "summary": "Read machine details, guest addresses, login choices and recent scoped jobs",
@@ -4057,7 +4118,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Machine details with identity, addresses, connection and a nullable suggested_credential_id. For Windows the suggestion can identify the login from the current build when a VM ID has been reused."
+            "description": "Identity, addresses, connection, agent_status, uptime in seconds, CPU fraction, memory and memory_used in bytes, and nullable suggested_credential_id. Hardware contains revision, description, tags, onboot, protected, locked, bios, CPU, sockets, agent_enabled, drives (size in bytes), networks, boot_order, bootable, optical_slots and disk_slots. Use hardware.revision for editing. For Windows the suggested login may come from the current build when an ID was reused."
           },
           "400": {
             "description": "Invalid settings, missing resource, expired plan or connection discovery failure"
@@ -4113,7 +4174,8 @@
         ],
         "responses": {
           "200": {
-            "description": "Latest backup or null"
+            "description": "Latest backup or null, and archives sorted newest first with volid, ctime in epoch seconds, size in bytes and protection when reported. Matching uses the VM ID.",
+            "content": {"application/json":{"schema":{"type":"object","required":["coverage","latest","archives"],"properties":{"coverage":{"$ref":"#/components/schemas/BackupCoverageNode"},"latest":{"type":"object","properties":{"volid":{"type":"string"},"ctime":{"type":"number"},"size":{"type":"integer","nullable":true}},"nullable":true},"archives":{"type":"array","items":{"type":"object","required":["volid","ctime","size"],"properties":{"volid":{"type":"string"},"ctime":{"type":"number"},"size":{"type":"integer","nullable":true},"protected":{"nullable":true,"description":"Storage protection flag, if reported."}}}}}}}}
           },
           "400": {
             "description": "Invalid settings, missing resource, expired plan or connection discovery failure"

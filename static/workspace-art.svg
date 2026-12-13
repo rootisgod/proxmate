@@ -21,6 +21,35 @@
     </g>
   </symbol>
 
+  <symbol id="topology" viewBox="0 0 64 64">
+    <g stroke-linecap="round" stroke-linejoin="round">
+      <path d="M32 21v10M13 45V33l19-8 19 8v12M32 30v18" stroke="#35899e" stroke-width="4"/>
+      <path d="M32 21v9M13 44V32l19-8 19 8v12M32 29v18" stroke="#83e7de" stroke-width="1.8"/>
+      <g stroke="#18394d" stroke-width="1.8">
+        <g transform="translate(14 0) scale(.56)"><use href="#node"/></g>
+        <g transform="translate(0 37) scale(.4)"><use href="#node"/></g>
+        <g transform="translate(38 37) scale(.4)"><use href="#node"/></g>
+        <path d="m20 49 12-6 12 6-12 6Z" fill="#a9c9ff"/>
+        <path d="m20 49 12 6v7l-12-6Z" fill="#4c78cc"/>
+        <path d="m44 49-12 6v7l12-6Z" fill="#739fec"/>
+      </g>
+    </g>
+  </symbol>
+
+  <symbol id="health" viewBox="0 0 64 64">
+    <g stroke="#193850" stroke-width="2" stroke-linejoin="round">
+      <path d="m14 50 12-6h16l10 6v5l-17 7-21-7Z" fill="#5081cf"/>
+      <path d="m14 50 17-7 21 7-17 7Z" fill="#9fc5ff"/>
+      <path d="M26 39h13v11l-6 3-7-3Z" fill="#649ade"/>
+      <path d="m4 12 6-5 46-4 5 4v34l-5 5L9 51l-5-5Z" fill="#3981aa"/>
+      <path d="m4 12 51-5v39L4 51Z" fill="#b4d9fb"/>
+      <path d="m8 16 43-4v29L8 45Z" fill="#164556"/>
+      <path d="m10 32 9-1 5-10 6 16 5-11 3 4 10-1" stroke="#72efd8" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="51" cy="45" r="10" fill="#3cc7a6"/>
+      <path d="m46.5 45 3 3 6-7" stroke="#efffff" stroke-width="2.8" stroke-linecap="round"/>
+    </g>
+  </symbol>
+
   <symbol id="jobs" viewBox="0 0 64 64">
     <g stroke="#153548" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
       <path d="m18 53 17-8 17 8-17 8Z" fill="#78b5ff"/>

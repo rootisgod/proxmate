@@ -45,7 +45,33 @@ function managementRender(){
       `${esc(s.last_status||s.last_report)}${s.last_job?`<small><button data-log="${esc(s.last_job)}">View run report</button></small>`:''}`,
       `${mgButton('Edit / enable','edit-schedules',s.id)} ${mgButton('Delete','delete-schedules',s.id)}`
     ]),'No scheduled operations.');
-  $('#content').innerHTML=html;return true;
+  if(view==='schedules')html+='<section class="panel machine-card" id="one-time-actions"><h2>One-time actions</h2><div role="status">Checking timers…</div></section>';
+  $('#content').innerHTML=html;
+  if(view==='schedules')drawMaintenanceTimers($('#one-time-actions div'));
+  return true;
+}
+
+async function drawMaintenanceTimers(host){
+  try{
+    const timers=await api('simple/timers');
+    if(!host.isConnected)return;
+    const pending=timers.filter(t=>t.enabled),past=timers.filter(t=>!t.enabled).slice(0,12);
+    const when=t=>new Date(t.due*1000).toLocaleString();
+    host.innerHTML=(pending.length?pending.map(t=>vmRow(t.label,when(t),
+      '<button type="button" data-cancel-timer="'+esc(t.id)+'">Cancel timer</button>')).join(''):'<p>No pending timers.</p>')+
+      (past.length?'<details><summary>Recent timers</summary>'+past.map(t=>vmRow(t.label,when(t)+' · '+t.outcome,
+        t.job_id?'<button type="button" data-log="'+esc(t.job_id)+'">View job</button>':'')).join('')+'</details>':'');
+    host.onclick=event=>{
+      const button=event.target.closest('[data-cancel-timer]');
+      const timer=pending.find(t=>t.id===button?.dataset.cancelTimer);
+      if(!timer)return;
+      mgDialog('Cancel timer','<p>'+esc(timer.label)+' · '+esc(when(timer))+'</p><p>The scheduled action will be cancelled.</p>',async()=>{
+        await api('simple/timers/cancel',{id:timer.id,confirmed:true});
+        $('#manage-dialog').close();
+        if(view==='schedules')render();
+      },'Cancel timer');
+    };
+  }catch(error){if(host.isConnected)host.textContent=error.message}
 }
 
 function renderCredentialWorkspace(){

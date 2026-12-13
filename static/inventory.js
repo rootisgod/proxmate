@@ -110,10 +110,12 @@ function guestAllocation(guest){
 }
 
 function inventoryControls(guest,key){
-  return powerButton(guest)+'<button type="button" data-refresh-connection="'+key+'">Refresh connection</button>'+
+  return powerButton(guest)+(guest.status==='running'?'<button type="button" data-restart-vm="'+key+'">Restart…</button>':'')+
+    '<button type="button" data-refresh-connection="'+key+'">Refresh connection</button>'+
     '<button type="button" data-backup-vm="'+key+'">Back up…</button>'+
-    mgButton('More VM controls','manage-vm',guest.vmid)+'<button data-machine="'+key+'">Guest connection</button>'+
-    mgButton('Snapshots','snapshots',guest.vmid);
+    '<button type="button" data-machine="'+key+'" data-section="hardware">Hardware &amp; settings</button>'+
+    '<button type="button" data-machine="'+key+'" data-section="snapshots">Snapshots</button>'+
+    mgButton('Advanced controls','manage-vm',guest.vmid);
 }
 
 function advancedGuestControls(id){

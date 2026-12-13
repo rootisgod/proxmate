@@ -291,6 +291,14 @@ details.opens-right > :last-child { right:auto; left:0; }
 
 #toasts{position:fixed;inset:auto max(1rem,env(safe-area-inset-right)) max(1rem,env(safe-area-inset-bottom)) auto;z-index:1000;display:grid;gap:.5rem;width:min(26rem,calc(100vw - 2rem));pointer-events:none}
 #toasts:empty { display:none }
+@media(max-width:640px){
+  body>#toasts:not(:empty) {
+    position:static;margin:10px auto 0;overflow:auto;max-height:min(9rem,24dvh);pointer-events:auto;
+    border-radius:.5rem;overscroll-behavior:contain;scroll-snap-type:y proximity
+  }
+  body>#toasts .toast { padding:8px 10px;gap:7px;font-size:13px;flex-wrap:wrap;scroll-snap-align:end }
+  body>#toasts .toast>span { flex:1 1 100px }
+}
 dialog #toasts {
   position:static; flex:none; width:auto; min-width:0; max-height:min(8rem,17dvh); overflow:auto;
   pointer-events:auto; gap:4px; padding:4px; margin-block:4px; grid-template-columns:minmax(0,1fr);

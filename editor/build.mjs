@@ -7,6 +7,12 @@ await build({
   outfile: out + '/remote.js', target: 'es2022'
 });
 await cp('node_modules/guacamole-common-js/LICENSE', out + '/guacamole-LICENSE.txt');
+await build({
+  entryPoints: ['editor/console.mjs'], bundle: true, format: 'esm', minify: true,
+  outfile: out + '/console.js', target: 'es2022'
+});
+// Include the unmodified MPL source and bundled third-party notices for offline installs.
+await cp('node_modules/@novnc/novnc', out + '/novnc', {recursive:true});
 const result = await build({
   entryPoints: ['editor/code.mjs'], bundle: true, format: 'esm', minify: true,
   outfile: out + '/code.js', metafile: true, target: 'es2022'

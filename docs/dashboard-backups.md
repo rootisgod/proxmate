@@ -22,6 +22,10 @@ Lab power jobs belong to **complete dashboard recovery**. Their encrypted job pa
 
 Capacity readings, selection and backup scan results are temporary UI state. VM backup files stay on Proxmox storage. Neither dashboard export contains those archives or guest disks.
 
+VM action jobs, snapshot expiry and lab maintenance timers are complete recovery data. Their encrypted payloads and results use the existing jobs and records format. Active timers become disabled on restore and require fresh review. Older backups with no timers remain valid. Portable imports contain no timers, running jobs, Proxmox snapshots, VM display sessions, hardware history samples or credentials. Host media and Proxmox disks belong to the deployment. An operator must cancel pending maintenance timers before replacing or disconnecting a server.
+
+Lab checkpoint proofs (lab-checkpoints), verified generation changes following explicit rollback (lab-generations) and the optional removed-role list and retirement time in lab-runs are server-bound complete recovery data. Full restore re-encrypts them with the destination key. They carry no transferable permission to control a new server. Backups without these records work with the original creation identity. Checkpoint images live on Proxmox. Proofs ignore the parent link that can change as older snapshots are deleted. Earlier proofs that included the parent still require an exact match. Removing a member VM or a checkpoint snapshot retires the affected proofs. A restored proof is always rechecked against the live deployment. The portable format excludes all deployment history, checkpoint proofs, generations and timers. Cloning and rebuilding only read placement hints from local creation jobs and always require a fresh review.
+
 ## Recover the same lab
 
 Choose **Complete dashboard**, enter a backup passphrase of at least 12 characters and your current dashboard password, then download the file. Keep the passphrase separately. The export takes a consistent database snapshot while Proxmate is online. Use HTTPS or a trusted local connection for this administrator workflow.
@@ -29,6 +33,8 @@ Choose **Complete dashboard**, enter a backup passphrase of at least 12 characte
 On the destination, sign in, select the file, enter its passphrase and choose **Preview restore**. Check the source, counts and destination. Download the destination's own complete backup first if you might need to undo the replacement. Finish active jobs and disable enabled schedules and backup policies. Confirm replacement and supply the destination dashboard password. After restore, open **Server settings**, verify the recovered address and reconnect. Inspect any interrupted work on Proxmox before retrying it. Re-enable the schedules and policies you want.
 
 The destination keeps its dashboard password, API token, session and encryption keys. VM disks, ISO files, the Compose file, container environment, browser preferences (including the local `proxmate.appearance` choice of Dark, Light or System) and manually placed files in the data volume belong to the installation. Keep a separate CT or volume backup for those files and installation identity. Stop the old dashboard before enabling automation on its replacement.
+
+Temporary browser ISO uploads, partial downloads and their open handles are deployment-owned scratch data. Neither recovery format transfers them. ISO files on Proxmox and in the mounted library remain external. Completed media jobs participate in normal encrypted job history. After a restart, check the destination and stage any unpublished file again. Importing history cannot publish an upload.
 
 ## Move to another cluster
 

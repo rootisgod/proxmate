@@ -70,9 +70,13 @@ function jobWindowsActions(job,log){
   if(bar)bar.remove();
   if(!job.has_answer&&!job.has_autoinstall&&!job.has_preseed&&!job.has_kickstart&&!job.server_id)return;
   bar=document.createElement('div');bar.className='row-actions job-downloads';
-  if(job.server_id&&job.server_id===serverInfo?.id&&state?.resources.some(r=>r.type==='qemu'&&!r.template&&r.node===job.target.node&&r.vmid===job.target.vmid&&r.name===job.target.name)){
+  const selected=job.server_id&&job.server_id===serverInfo?.id&&job.action==='simple';
+  const watching=selected&&['queued','running','waiting'].includes(job.status);
+  const listed=selected&&state?.resources.some(r=>r.type==='qemu'&&!r.template&&r.node===job.target.node&&r.vmid===job.target.vmid&&r.name===job.target.name);
+  if(watching||listed)bar.append(vmConsoleLink({job_id:job.id},job.server_id,watching));
+  if(listed){
     const link=document.createElement('a');
-    link.href='/api/jobs/'+encodeURIComponent(job.id)+'/console';link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open console';bar.append(link);
+    link.href='/api/jobs/'+encodeURIComponent(job.id)+'/console';link.target='_blank';link.rel='noopener noreferrer';link.textContent='Proxmox console ↗';bar.append(link);
   }
   if(job.has_answer){
     const path='/api/jobs/'+encodeURIComponent(job.id)+'/answer';

@@ -227,14 +227,19 @@ function afterLabel(machine) {
   return machine.after?.length ? 'Starts after ' + esc(machine.after.join(', ')) : 'Ready to start independently';
 }
 
-async function prepareLabSetup(pack, fields) {
+async function prepareLabSetup(pack, fields, repeat) {
   const existing = pack.machines.some(m => m.source.kind === 'existing');
   const creates = pack.machines.some(m => m.source.kind !== 'existing');
   const [options,connections,credentials,resources] = await Promise.all([
     creates ? api('simple/options') : {destinations:[]},
     existing ? api('manage/connections') : [], existing ? api('manage/credentials') : [], existing ? api('simple/resources') : []
   ]);
-  if (labActive(fields)) mapLab(pack,{...options,connections,credentials,existingGuests:resources.filter(g => g.type === 'qemu' && !g.template)});
+  if (!labActive(fields))return;
+  const local={...options,connections,credentials,existingGuests:resources.filter(g => g.type === 'qemu' && !g.template)};
+  if (repeat) {
+    local.repeat=repeat.mode;
+    mapLab(pack,local,repeat.bindings,false);
+  } else mapLab(pack,local);
 }
 
 function bindExistingLabTarget(row, machine, options, previous) {
@@ -330,8 +335,12 @@ function mapLab(pack, options, previous = Object.create(null), link = true) {
     .map(j => j.target?.name)].filter(Boolean).map(name => name.toLowerCase()));
   const names = suggestedLabNames(pack.machines.map(m => m.key),12,new Set(used));
   const cards = pack.machines.map((m,i) => labSetupCard(pack,m,i,options,previous[m.key]?.name || names[i]));
-  const fields = labStep('Set up ' + pack.name,
-    '<div class="lab-mapping"><div class="lab-common"><label class="check" hidden>' +
+  const repeat=options.repeat;
+  const intro=repeat?'<p class="lab-reuse-note">'+(repeat==='clone'?'New names are suggested. ':'The original names are filled in. Resolve any conflicts before review. ')+
+    'This creates fresh VMs from the saved lab. No disk contents or previous logins are copied. Check placement and isolate duplicate domains or static addresses.'+
+    (pack.machines.some(m=>m.source.kind==='existing')?' Choose existing script targets again.':'')+'</p>':'';
+  const fields = labStep((repeat==='clone'?'Clone ':repeat==='rebuild'?'Rebuild ':'Set up ') + pack.name,
+    intro+'<div class="lab-mapping"><div class="lab-common"><label class="check" hidden>' +
     '<input type="checkbox" id="lab-share-install">Use the same installer and location for ' +
     (cards.length === 2 ? 'both' : 'all ' + cards.length) + ' machines</label></div>' +
     cards.join('') + '</div>', 'Review lab', 'Checking machines and local sources…', reviewLab, validate);
@@ -555,8 +564,9 @@ function drawLabList(area,kind) {
   area.innerHTML = '<table class="lab-records"><thead><tr><th scope="col">' + (packs ? 'Lab pack' : 'Deployment') +
     '</th><th scope="col">' + (packs ? 'Machines' : 'Status') + '</th><th scope="col">' + (packs ? 'Saved' : 'Started') +
     '</th><th scope="col">Actions</th></tr></thead><tbody>' + rows.map((r,i) =>
-      '<tr data-record="' + i + '"><th scope="row">' + esc(r.name) + '</th><td>' +
-      (packs ? esc(r.machine_count) + (r.machine_count === 1 ? ' machine' : ' machines') : '<span class="pill ' + esc(r.status) + '">' + esc(r.status) + '</span>') +
+      '<tr data-record="' + i + '"><th scope="row">' + esc(r.name) + (packs?'':labTimerNotice(r)) + '</th><td>' +
+      (packs ? esc(r.machine_count) + (r.machine_count === 1 ? ' machine' : ' machines') : r.retired_at?'<span class="pill">Removed</span>':
+        r.removed?.length?'<span class="pill">Partly removed</span>':'<span class="pill ' + esc(r.status) + '">' + esc(r.status) + '</span>') +
       '</td><td>' + esc(new Date(r.created * 1000).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})) +
       '</td><td><div class="lab-row-actions">' + (packs ? '<button type="button" data-pack-action="setup">Set up lab</button>' +
       '<button type="button" data-pack-action="edit">Edit a copy</button><a href="/api/simple/labs/packs/' + encodeURIComponent(r.id) + '/export" download>Download ZIP</a>' :
@@ -605,7 +615,7 @@ function showLabRun(run,pack) {
     '<div class="lab-roles"></div><div class="lab-followup"></div>' +
     '<div class="lab-check"><div><h3>Machine details</h3><p>Check identities and preview cleanup.</p></div>' +
     '<button type="button" id="lab-check-machines">Check machines</button></div><div class="lab-power"></div>' +
-    '<div class="lab-check-status" role="status"></div></div>',
+    '<div class="lab-check-status" role="status"></div><div class="lab-tools"></div></div>',
     'Refresh status', '', () => updateLabRun($('#lab-run')));
   const panel = fields.querySelector('#lab-run');
   panel.dataset.id = run.id;
@@ -643,7 +653,7 @@ async function inspectLabMachines(panel) {
   }
 }
 
-function labMachineCheck(machine, originalName) {
+function labMachineCheck(machine, originalName, run, jobId) {
   if (!machine) return '';
   const problems = {changed:'Identity changed or reviewed configuration differs', moved:'VM moved to another node',
     missing:'VM ID absent from inventory', unrecorded:'No matching creation or review record', unavailable:'Could not verify the VM identity'};
@@ -656,15 +666,16 @@ function labMachineCheck(machine, originalName) {
   const verified = machine.verified_at ? 'Last verified ' + new Date(machine.verified_at*1000).toLocaleString() : 'No current login verification';
   const renamed = machine.current_name && machine.current_name !== originalName ?
     '<div>Current name · ' + esc(machine.current_name) + '</div>' : '';
-  const consoleLink = machine.console_url ? '<a target="_blank" rel="noopener noreferrer" href="' +
-    esc(machine.console_url) + '">Open console ↗</a>' : '';
+  const consoleLink = machine.console_url ?
+    (machine.power === 'running' ? vmConsoleLink({run_id:run.id,job_id:jobId},run.server_id).outerHTML + ' · ' : '') +
+    '<a target="_blank" rel="noopener noreferrer" href="' + esc(machine.console_url) + '">Proxmox console ↗</a>' : '';
   return '<div class="lab-evidence"><strong>Identity matched · ' + esc(machine.power) + '</strong><span>' +
     (reasons[machine.cleanup] || 'Keep for inspection') + '</span>' + renamed + '<div>' + esc(verified) +
     (machine.credential_use === 'shared' ? ' · Shared login retained' : '') + '</div>' + consoleLink + '</div>';
 }
 
 function drawLabRun(panel, run) {
-  const revision = JSON.stringify([run.status,...run.machines.map(m => [m.job_id,m.status,m.owned])]);
+  const revision = JSON.stringify([run.status,run.removed,run.expires_at,run.shutdown_at,...run.machines.map(m => [m.job_id,m.status,m.owned])]);
   if (panel._revision === revision) return;
   if (panel._run && panel.querySelector('.lab-check-status').textContent) {
     panel.querySelector('.lab-check-status').textContent = 'Job status changed. Check machines again for a current preview.';
@@ -673,6 +684,7 @@ function drawLabRun(panel, run) {
   panel._revision = revision;
   panel.dataset.status = run.status;
   drawLabPower(panel,run);
+  drawLabTools(panel,run);
   const completed = run.machines.filter(m => m.status === 'succeeded').length;
   const total = run.machines.length;
   panel.querySelector('.lab-progress').innerHTML = '<span class="pill ' + esc(run.status) + '">' + esc(run.status) +
@@ -685,15 +697,19 @@ function drawLabRun(panel, run) {
 function drawLabRoles(panel, run, check) {
   const results = new Map(check?.machines.map(m => [m.key,m]));
   panel.querySelector('.lab-roles').innerHTML = run.machines.map(machine => {
+    const removed=run.removed?.includes(machine.key);
+    const watch = run.server_id === serverInfo.id && machine.job_id && machine.mode === 'create' &&
+      ['queued','running','waiting'].includes(machine.status);
     const pending = machine.status === 'blocked' ? 'Prerequisite did not succeed' :
       machine.status === 'pending' ? 'Waiting for prerequisites' : '';
     return '<section class="lab-role"><div class="lab-job"><div><h3>' + esc(machine.name) + '</h3><small>' + (machine.name === machine.key ? '' : esc(machine.key) + ' · ') +
       esc(machine.node) + ' / VM ' + esc(machine.vmid) + (machine.after.length ? ' · After ' + esc(machine.after.join(', ')) : '') +
-      (machine.mode === 'existing' ? ' · Scripts on existing VM' : machine.owned ? ' · Creation recorded' : ' · New build') +
-      '</small>' + (pending ? '<p>' + pending + '</p>' : '') + '</div><span class="pill ' + esc(machine.status) + '">' +
-      esc(machine.status) + '</span>' + (machine.job_id ? '<button type="button" data-log="' + esc(machine.job_id) +
+      (machine.mode === 'existing' ? ' · Scripts on existing VM' : removed?' · Removed by Proxmate':machine.owned ? ' · Creation recorded' : ' · New build') +
+      '</small>' + (pending ? '<p>' + pending + '</p>' : '') + '</div><span class="pill ' + (removed?'':esc(machine.status)) + '">' +
+      (removed?'Removed':esc(machine.status)) + '</span>' + (machine.job_id ? '<button type="button" data-log="' + esc(machine.job_id) +
         '" aria-label="View log for ' + esc(machine.key) + '">View log</button>' : '') + '</div>' +
-      labMachineCheck(results.get(machine.key), machine.name) + '</section>';
+      (watch && !results.get(machine.key)?.console_url ? vmConsoleLink({job_id:machine.job_id},run.server_id,true).outerHTML : '') +
+      (removed?'':labMachineCheck(results.get(machine.key), machine.name, run, machine.job_id)) + '</section>';
   }).join('');
 }
 

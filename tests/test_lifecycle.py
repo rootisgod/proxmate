@@ -4,6 +4,7 @@ import json
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 
 import pycdlib
 import pytest
@@ -21,6 +22,7 @@ def recovery(service,monkeypatch):
     app,client=service
     class Fake:
         def __init__(self):
+            self.session=SimpleNamespace(close=lambda:None)
             self.guests={201:{'status':'stopped','template':False}}
             self.configs={201:{'name':'source','smbios1':'uuid=original','vmgenid':'original','onboot':1,'scsi0':'local-lvm:vm-201-disk-0','net0':'virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0','digest':'test'}}
             self.archives=[{'volid':f'local:backup/vzdump-qemu-201-2026_01_0{i}.vma.zst','vmid':201,'ctime':time.time()-(50-i)*86400,'size':100+i,'format':'vma','protected':i==1} for i in range(1,5)]

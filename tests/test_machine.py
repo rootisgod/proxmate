@@ -214,6 +214,33 @@ def test_changed_pin_never_receives_existing_password(recovery,monkeypatch):
     assert reply.status_code==400 and 'identity changed' in reply.json['error']
 
 
+@pytest.mark.parametrize('failure',['offline','unavailable'])
+def test_machine_backup_distinguishes_an_incomplete_scan_from_no_archive(recovery,monkeypatch,failure):
+    app,c,h,fake=recovery
+    d=details(c,h)
+    read=fake.call
+    def partial(method,path,**kwargs):
+        if path.endswith('/storage/archive/content'):
+            assert failure=='unavailable' and kwargs['vmid']==201
+            raise RuntimeError('private storage response')
+        values=read(method,path,**kwargs)
+        if path.endswith('/storage'):
+            values.append(dict(storage='archive',content='backup',active=int(failure!='offline')))
+        return values
+    monkeypatch.setattr(fake,'call',partial)
+    def backups():
+        result=c.post('/api/simple/machine/backup',json=dict(TARGET,identity=d['identity']),headers=h)
+        assert result.status_code==200 and 'private storage response' not in result.text
+        assert result.json['coverage']==dict(node='pve',status='partial',stores=[
+            dict(storage='local',status='checked'),dict(storage='archive',status=failure)])
+        return result.json
+    first=backups()
+    assert first['latest']['volid']==fake.archives[-1]['volid']
+    assert len(first['archives'])==4 and first['archives'][-1]['protected']
+    fake.archives.clear()
+    assert backups()['latest'] is None
+
+
 def test_machine_backup_and_activity_are_scoped_and_selection_bound(recovery):
     app,c,h,fake=recovery
     with app.db() as con:

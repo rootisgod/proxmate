@@ -8,7 +8,11 @@ function toastHost(){
   // Make space in the dialog instead of covering the confirmation or close buttons.
   if(heading){
     if(host.previousElementSibling!==heading)heading.after(host);
-  }else if(host.parentElement!==document.body)document.body.append(host);
+  }else{
+    // On narrow screens the live region sits between the menu and the workspace.
+    const main=document.querySelector('body > main');
+    if(host.parentElement!==document.body||host.nextElementSibling!==main)document.body.insertBefore(host,main);
+  }
   return host;
 }
 
@@ -35,6 +39,7 @@ function showToast(message,{kind='info',jobId,remoteJobs=[],showTargetNames=fals
   close.type='button';close.className='toast-close';close.setAttribute('aria-label','Dismiss notification');close.textContent='×';
   close.onclick=()=>card.remove();card.append(close);
   while(host.childElementCount>4)host.firstElementChild.remove();
+  if(!host.matches(':focus-within,:hover'))host.scrollTop=host.scrollHeight;
   const dismiss=()=>{if(!card.matches(':hover, :focus-within')&&!card.querySelector('button:disabled,[data-ssh-command]'))card.remove()};
   if(kind!=='failure'){
     setTimeout(dismiss,9000);

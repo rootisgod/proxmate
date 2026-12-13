@@ -17,6 +17,7 @@ def lab(service, monkeypatch):
     app, client = service
     class FakePVE:
         def __init__(self):
+            self.session = SimpleNamespace(close=lambda:None)
             self.writes = []
             self.status = 'running'
             self.changed = False
@@ -31,7 +32,8 @@ def lab(service, monkeypatch):
                     return self.storage
                 if path.endswith('/config'): return {'smbios1':'uuid='+('new' if self.changed else path),'digest':'abc'}
                 if '/agent/' in path: return {'result':[{'ip-addresses':[{'ip-address-type':'ipv4','ip-address':'192.0.2.20'}]}]}
-                if path.endswith('/snapshot'): return [{'name':'current'},{'name':'before'}]
+                if path.endswith('/status/current'): return {'status':self.status}
+                if path.endswith('/snapshot'): return [{'name':'current'},{'name':'before','snaptime':1000}]
                 raise AssertionError(path)
             self.writes.append((method,path,kw))
             if path.endswith('/snapshot') and self.fail_snapshot: raise RuntimeError('Snapshot unsupported')

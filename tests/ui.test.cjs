@@ -214,6 +214,135 @@ test('existing VMs ask for a missing login and show only the selected script inp
   }finally{f.close()}
 });
 
+test('ISO Library shows attachment blockers and cancels an unconfirmed upload',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  const click=async selector=>{doc.querySelector(selector).click();await f.settle()};
+  try {
+    const source='local:iso/system.iso';
+    const listing={node:'pve',nodes:[{node:'pve',status:'online'}],warnings:[],files:[
+      {id:source,name:'system.iso',location:'proxmox',storage:'local',family:'other',bytes:50000}],
+      destinations:[{storage:'local',available_bytes:2**30}],driver_isos:[],downloads:[
+        {id:'virtio',label:'VirtIO',origin:'fedorapeople.org',published_sha256:false}]};
+    const fetch=w.fetch,posts=[];
+    w.fetch=async(url,opts)=>{
+      if(!url.startsWith('/api/simple/media'))return fetch(url,opts);
+      const suffix=url.slice('/api/simple/media'.length);
+      const response=data=>({ok:true,json:async()=>data});
+      if(!suffix)return response(listing);
+      posts.push(suffix);
+      if(suffix==='/usage')return response({can_delete:false,reason:'This ISO is in use.',
+        users:[{name:'dc<1>',vmid:201,node:'pve',slot:'ide2',state:'snapshot ready'}]});
+      if(suffix==='/uploads')return response({upload_id:'temporary',chunk_size:30000});
+      if(suffix==='/uploads/temporary/chunk'){
+        assert.equal(opts.headers['Content-Type'],'application/octet-stream');
+        return response({offset:Number(opts.headers['X-Upload-Offset'])+opts.body.size});
+      }
+      if(suffix==='/plan'){
+        assert.deepEqual(JSON.parse(opts.body),{node:'pve',operation:'upload',storage:'local',upload_id:'temporary'});
+        return response({id:'review',operation:'iso-upload',volume:'local:iso/test.iso',filename:'test.iso',node:'pve',sha256:'a'.repeat(64)});
+      }
+      if(suffix==='/uploads/temporary/cancel')return response({cancelled:true});
+      throw Error(url);
+    };
+    await click('nav [data-view=media]');
+    await click('[data-iso-details]');
+    const fields=doc.querySelector('#manage-fields');
+    assert.match(fields.textContent,/dc<1>.*201.*snapshot ready/);
+    assert.equal(fields.querySelector('.iso-delete'),null);
+    await click('#manage-close');
+    await click('[data-add-iso]');
+    await click('.iso-source button:nth-child(2)');
+    assert.match(fields.textContent,/independent hash/);
+    await click('.iso-source button:first-child');
+    const input=fields.querySelector('input[type=file]');
+    Object.defineProperty(input,'files',{value:[new w.File([new Uint8Array(50000)],'test.iso')]});
+    doc.querySelector('#manage-form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+    await f.settle();
+    assert.match(fields.textContent,/test\.iso/);
+    assert.equal(doc.querySelector('#manage-submit').textContent,'Save to storage');
+    await click('#manage-close');
+    assert.deepEqual(posts,['/usage','/uploads','/uploads/temporary/chunk','/uploads/temporary/chunk','/plan','/uploads/temporary/cancel']);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('machine sections follow history, lazily read measurements and review only the adapter selected',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,original=w.fetch;
+  const target={node:'pve',vmid:201}, machine={...target,name:'Test VM',identity:'original',status:'running',platform:'linux',
+    addresses:[],jobs:[],connection:{},memory:4294967296,cores:2,logins:[],hardware:{tags:[],drives:[],networks:[
+      {slot:'net0',bridge:'vmbr0',mac:'00:11:22:33:44:55',connected:true,model:'virtio'}],revision:'revision1',boot_order:[],optical_slots:[]}};
+  const requests=[];
+  const $=s=>doc.querySelector(s),click=async selector=>{$(selector).click();await f.settle()};
+  w.fetch=async(url,opts={})=>{
+    const ok=value=>({ok:true,json:async()=>value});
+    if(url==='/api/simple/machine')return ok(machine);
+    if(url==='/api/simple/machine/backup')return ok({latest:null,coverage:{status:'partial',stores:[{storage:'usb',status:'offline'}]}});
+    if(url==='/api/manage/snapshots/pve/201')return ok([{name:'clean',snaptime:300,checkpoint:{name:'<Lab>',run_id:'course'}}]);
+    if(url==='/api/simple/labs/runs/course')return ok({name:'training',server_id:f.server.id,id:'course',status:'succeeded',
+      machines:[{mode:'create',owned:true}]});
+    if(url==='/api/simple/labs/runs/course/maintenance')return ok({server_id:f.server.id,run_id:'course',checkpoints:[],timers:[]});
+    if(url==='/api/simple/machine/metrics'){
+      requests.push(JSON.parse(opts.body));return ok({samples:[{time:1,cpu:0},{time:2,cpu:null},{time:3,cpu:.45}]});
+    }
+    if(url==='/api/simple/machine/options')return ok({network:[{iface:'vmbr1',type:'bridge'}]});
+    if(url==='/api/manage/plan'){
+      requests.push(JSON.parse(opts.body));
+      return ok({id:'plan',operation:'network',targets:[machine],dangerous:true,notes:['Check <link>'],
+        changes:[{label:'Bridge',before:'vmbr0',after:'vmbr1'}]});
+    }
+    return original(url,opts);
+  };
+  try{
+    await click('.machine-link');
+    assert.ok($('.machine-controls a[href^="/static/console.html"]'));
+    await click('[data-vm-section=backups]');
+    assert.match($('#vm-section').textContent,/Backup unknown · usb \(offline\)/);
+    await click('[data-vm-section=snapshots]');
+    assert.match($('#vm-timeline').textContent,/Lab checkpoint · <Lab>/);
+    assert.equal($('#vm-timeline lab'),null);
+    await click('[data-vm-action=checkpoint-lab]');
+    assert.ok($('[data-new-point]'));
+    $('#lab-dialog').close();
+    assert.equal(requests.length,0);
+    await click('[data-vm-section=performance]');
+    assert.match(w.location.hash,/201\/performance$/);
+    assert.equal($('.performance-stats strong').textContent,'45%');
+    assert.equal(doc.querySelectorAll('.trace').length,2);
+    $('#sample-time').value='0';$('#sample-time').dispatchEvent(new w.Event('input'));
+    assert.equal($('.performance-stats strong').textContent,'0%');
+    assert.deepEqual(requests[0],{...target,identity:'original',timeframe:'hour'});
+    await click('[data-vm-section=network]');await click('[data-vm-action=network]');
+    const form=$('#manage-form');
+    form.elements.bridge.value='vmbr1';form.elements.vlan.value='23';form.elements.connected.checked=false;
+    await click('#manage-submit');
+    assert.deepEqual(requests[1],{operation:'network',targets:[target],identity:'original',revision:'revision1',
+      settings:{slot:'net0',bridge:'vmbr1',vlan:23,connected:false}});
+    assert.match($('.vm-changes').textContent,/vmbr0.*vmbr1/);
+    assert.equal($('#manage-fields link'),null);
+    await click('#manage-submit');assert.match($('#manage-error').textContent,/Confirm/);
+    await click('#manage-back');assert.equal(form.elements.vlan.value,'23');
+    await click('#manage-close');
+    w.location.hash='#machine/selected-server/pve/201/overview';await f.settle();
+    assert.equal($('#vm-overview').hidden,false);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('watch installation is offered before the new VM appears and cannot cross servers',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document;
+  try{
+    const log=doc.createElement('pre');doc.body.append(log);
+    const job={id:'install',action:'simple',target:{node:'pve',vmid:202,name:'fresh'},server_id:'selected-server',status:'queued'};
+    w.jobWindowsActions(job,log);
+    const link=doc.querySelector('.job-downloads a');
+    assert.equal(link.pathname,'/static/console.html');
+    assert.equal(link.hash,'#server=selected-server&job_id=install&watch=1');
+    w.jobWindowsActions({...job,server_id:'different'},log);
+    assert.equal(doc.querySelector('.job-downloads a'),null);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
 test('machine inventory is the landing screen with advanced tools collapsed',async()=>{
   const f=await fixture({},true),{w}=f;
   try{
@@ -2140,6 +2269,7 @@ test('notifications get their own space outside the scrolling review and confirm
     assert.equal(host.querySelector('button').type,'button');
     doc.querySelector('#lab-close').click();await f.settle();
     assert.equal(host.parentElement,doc.body);
+    assert.equal(host.nextElementSibling,doc.querySelector('main'));
     assert.equal(w.getComputedStyle(host).position,'fixed');
   }finally{f.close()}
 });
@@ -2432,6 +2562,10 @@ test('Inventory Connect checks each running VM and opens a browser tab without g
       const menu=doc.querySelector('#connect-menu'),link=menu.querySelector('a.primary');
       assert.equal(menu.open,true);
       assert.ok(menu.querySelector('a[href*="console=kvm"]'));
+      const display=menu.querySelector('a[href^="/static/console.html"]');
+      assert.equal(display.target,'_blank');
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(display.hash.slice(1))),{
+        server:'selected-server',node:'pve',vmid:'201',identity:'current'});
       if(kind){
         assert.equal(link.target,'_blank');
         assert.equal(link.pathname,'/static/remote.html');
@@ -2699,6 +2833,53 @@ test('import inspects scripts, maps local media and secrets, then confirms one f
   }finally{f.close()}
 });
 
+test('lab tools confirm an exact expiry separately and allow cancellation without queuing a build',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const run={id:'demo',name:'Demo',pack_id:'setup',status:'succeeded',server_id:f.server.id,machines:[
+    {key:'dc',name:'dc01',node:'pve',vmid:210,status:'succeeded',mode:'create',after:[],owned:true},
+    {key:'tools',name:'tools',node:'pve',vmid:201,status:'succeeded',mode:'existing',after:['dc'],owned:false}]};
+  const path='/api/simple/labs/runs/demo',calls=[];
+  const timer={id:'pending',label:'Expire and delete Demo',enabled:true,due:1900000000};
+  let scheduled=false;
+  w.fetch=async(url,opts)=>{
+    const reply=data=>({ok:true,json:async()=>data});
+    if(url===path)return reply({...run,expires_at:scheduled?timer.due:null});
+    if(url===path+'/maintenance')return reply({server_id:f.server.id,run_id:run.id,timers:scheduled?[timer]:[],checkpoints:[]});
+    if(url===path+'/maintenance/plan'){
+      const data=JSON.parse(opts.body);
+      assert.deepEqual(data,{operation:'expire-lab',after_hours:4});
+      const machines=run.machines.map(m=>({...m,action:m.owned?'expire-lab':'existing'})).reverse();
+      return reply({...data,id:'frozen',machines,name:'Demo',dangerous:true,confirmation:'Demo',due:timer.due,server_id:f.server.id,run_id:run.id});
+    }
+    if(url===path+'/maintenance/run'||url==='/api/simple/timers/cancel'){
+      calls.push(JSON.parse(opts.body));scheduled=url.endsWith('/run');return reply({timer});
+    }
+    return fetch(url,opts);
+  };
+  try{
+    const el=s=>doc.querySelector(s),click=async s=>{el(s).click();await f.settle()};
+    await w.eval("openLabRun('demo')");
+    await click('[data-lab-tools]');await click('[data-new-timer]');
+    const choice=el('#lab-fields [name=operation]');
+    assert.equal(choice.value,'auto-shutdown');choice.value='expire-lab';choice.dispatchEvent(new w.Event('change'));
+    assert.equal(el('[data-effect]').hidden,false);
+    await click('#lab-next');
+    assert.match(el('.lab-power-review').textContent,/Existing VM · untouched/);
+    el('#lab-fields [name=confirmation]').value='wrong';
+    await click('#lab-next');assert.equal(calls.length,0);
+    el('#lab-fields [name=confirmation]').value='Demo';
+    await click('#lab-next');assert.equal(calls.length,0);
+    await click('#lab-fields [name=risk_confirmed]');await click('#lab-next');
+    assert.deepEqual(calls,[{plan_id:'frozen',confirmed:true,risk_confirmed:true,confirmation:'Demo'}]);
+    await click('#lab-next');
+    assert.match(el('.lab-due-delete').textContent,/Deletes/);
+    await click('[data-lab-tools]');await click('[data-cancel-lab-timer]');await click('#lab-next');
+    assert.deepEqual(calls[1],{id:'pending',confirmed:true});
+    assert.equal(el('[data-cancel-lab-timer]'),null);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
 test('lab power preview preserves order, requires confirmation and ignores stale or mismatched deployments',async()=>{
   const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
   const run={name:'Small lab',id:'sample',created:1,status:'succeeded',server_id:f.server.id,
@@ -2802,8 +2983,9 @@ test('deployment checks are explicit, bound to the selected run and invalidate s
     assert.match(panel.textContent,/Keep existing VM/);
     assert.match(panel.textContent,/Current name · old-<tools>/);
     assert.equal(panel.querySelector('tools'),null);
-    assert.equal(panel.querySelector('a').getAttribute('href'),consoleUrl);
-    assert.equal(panel.querySelectorAll('a').length,1);
+    assert.equal(panel.querySelector('a[href^="/api/"]').getAttribute('href'),consoleUrl);
+    assert.match(panel.querySelector('a[href^="/static/console.html"]').hash,/run_id=sample&job_id=job-1/);
+    assert.equal(panel.querySelectorAll('a').length,2);
     assert.doesNotMatch(panel.textContent,/Host unavailable/);
     run.machines[1].status='failed';run.status='failed';
     doc.querySelector('#lab-next').click();await f.settle();
@@ -3078,6 +3260,59 @@ test('primary headings and empty lab views use local decorative illustrations',a
     assert.ok(doc.querySelector('.page-heading .bi-speedometer2[aria-hidden=true]'));
     assert.deepEqual(f.errors,[]);
   }finally{art.window.close();f.close()}
+});
+
+test('Network map and Health filter reported results, link to the correct tab and ignore stale reads',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const map={server_id:f.server.id,checked_at:100,nodes:['pve'],warnings:[],
+    bridges:[{node:'pve',bridge:'vmbr0',addresses:['192.0.2.2'],active:true,vlan_aware:true}],
+    machines:['dc01','member01','off'].map((name,i)=>({node:'pve',name,vmid:201+i,status:i===2?'stopped':'running',
+      networks:[{bridge:'vmbr0',vlan:i===2?'3':'24',mac:'AA:AA:AA:AA:AA:0'+i,connected:true,slot:'net0',
+        addresses:i===2?[]:['192.0.2.110'],conflicts:i===2?[]:[0]}],tags:['lab'],other_addresses:[],agent:'responding'})),
+    conflicts:[{kind:'ip',value:'192.0.2.110',node:'pve',bridge:'vmbr0',vlan:'24',peers:[{name:'<guest>',vmid:201},{name:'member01',vmid:202}]}]};
+  const checks=[],el=selector=>doc.querySelector(selector),all=selector=>doc.querySelectorAll(selector);
+  const coverage={server_id:f.server.id,checked_at:100,nodes:[{node:'pve',status:'partial',stores:[{storage:'vault',status:'offline'}]}],
+    machines:[{vmid:201,node:'pve',name:'Test VM',status:'unknown',count:0,latest:null}]};
+  const health={...map,storage:[],coverage,backups:{found:1,missing:1,unknown:1},counts:{urgent:1,review:1,unknown:1,info:0},findings:[
+    {category:'backups',level:'unknown',title:'Incomplete backup visibility',detail:'vault (offline)',view:'machines'},
+    {category:'network',level:'urgent',title:'IP conflict',detail:'<img onerror=bad()>',view:'topology'},
+    {category:'backups',level:'review',title:'No backup found',detail:'Check storage',node:'pve',vmid:201,name:'dc01',tab:'backups'}]};
+  let resolve;
+  w.fetch=async(url,opts)=>{
+    if(!['/api/simple/topology','/api/simple/maintenance'].includes(url))return fetch(url,opts);
+    assert.equal(opts.headers['X-Proxmate-Server'],f.server.id);assert.deepEqual(JSON.parse(opts.body),{});
+    checks.push(url);
+    if(checks.length===1)return new Promise(done=>{resolve=()=>done({ok:true,json:async()=>map})});
+    return {ok:true,json:async()=>url.endsWith('/topology')?map:health};
+  };
+  try{
+    const navigate=async name=>{el('nav [data-view="'+name+'"]').click();await f.settle()};
+    await navigate('topology');await navigate('health');
+    resolve();await f.settle();
+    assert.equal(el('h1').textContent,'Health');
+    assert.equal(el('.health-item img'),null);
+    el('[data-level=review]').click();assert.equal(all('.health-item').length,1);
+    assert.equal(el('.health-item a').getAttribute('href'),'#machine/'+f.server.id+'/pve/201/backups');
+    el('[data-report-clear]').click();assert.equal(all('.health-item').length,3);
+    el('[data-coverage=unknown]').click();await f.settle();
+    assert.equal(el('#backup-filter').value,'unknown');
+    assert.match(el('#inventory-backups').textContent,/vault \(offline\)/);
+    assert.match(el('#machine-rows').textContent,/Backup unknown/);
+    assert.equal(f.calls.some(([url])=>url.includes('backup-coverage')),false);
+    await navigate('topology');assert.equal(all('.net-guest').length,3);
+    assert.equal(el('.net-alerts guest'),null);assert.match(el('.net-alerts').textContent,/<guest>/);
+    el('[data-focus-conflicts]').click();assert.equal(all('.net-guest').length,2);
+    el('[data-report-clear]').click();
+    const query=el('[data-filter=search]');
+    query.value='off';query.dispatchEvent(new w.Event('input',{bubbles:true}));
+    assert.equal(all('.net-guest').length,1);
+    const result=el('.net-guest');query.dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.ok(result.isConnected);
+    assert.equal(result.getAttribute('href'),'#machine/'+f.server.id+'/pve/203/network');
+    w.eval('render()');await f.settle();
+    assert.equal(checks.length,3);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
 });
 
 test('workspace navigation has named destinations and preserves routes through browser history',async()=>{

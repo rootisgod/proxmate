@@ -27,6 +27,22 @@ input:not([type=checkbox]),textarea,#start { display:block; width:100%; }
 #saved { accent-color:var(--action); width:18px; height:18px; flex:none; }
 #back { display:block; text-align:center; margin-top:15px; font-size:14px; }
 #screen { touch-action:none; overflow:hidden; cursor:none; outline:none; }
+.console #screen { width:100%; height:100%; cursor:auto; }
+.console #control[aria-pressed=false] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent-line); }
+#shortcuts { display:flex; flex-wrap:wrap; justify-content:center; gap:5px; padding:7px; border-bottom:1px solid var(--line); background:var(--surface-soft); }
+#shortcuts button { font:600 13px var(--font-code); padding:7px 11px; }
+.console #keys[aria-expanded=true] { color:var(--accent); border-color:var(--accent-line); }
+.console #message[role=alert] { color:var(--danger); }
+@media(max-width:840px){
+  .console header button span,.console .brand-mark { display:none; }
+}
+@media(max-width:465px){
+  .console header { flex-wrap:wrap; }
+  .console .guest { display:flex; justify-content:space-between; align-items:center; gap:6px; width:100%; }
+  .console #tools { width:100%; }
+  .console header button { flex:1; padding:6px; }
+  .console #control span { display:inline; white-space:nowrap; }
+}
 #typing { display:none; }
 @media (any-pointer:coarse) {
   #typing { display:flex; }

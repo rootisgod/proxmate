@@ -7,13 +7,14 @@ import socket
 
 from flask import jsonify, request
 
+import backup_coverage
 import management
 import operations
 import diagnostics
+import vm_hardware
 import winrm_setup
 from guest_tasks import run_guest
 from job_queue import target_ids
-from lifecycle import source_vmid
 from vm_config import stable_identity, vm_path
 
 
@@ -53,8 +54,11 @@ def interface_addresses(data, vm_macs=()):
 def discover(p, target, resource, config):
     reported = {}
     ips = []
+    responding = False
     if resource.get('status')=='running':
-        try: ips = guest_addresses(p, target, config)
+        try:
+            ips = guest_addresses(p, target, config)
+            responding = True
         except RuntimeError: pass
         try: reported = p.call('GET', vm_path(target)+'/agent/get-osinfo').get('result',{})
         except RuntimeError: pass
@@ -64,7 +68,9 @@ def discover(p, target, resource, config):
     elif guest_id in ('ubuntu','debian','fedora','rhel','centos','alpine','arch','linux','rocky','almalinux','opensuse','sles'): platform='linux'
     elif ostype.startswith('win') or ostype in ('w2k','w2k3','w2k8','wvista','wxp'): platform='windows'
     else: platform='linux' if ostype in ('l24','l26') else None
-    return dict(addresses=ips, os=reported.get('pretty-name') or reported.get('name'), platform=platform)
+    return dict(addresses=ips, os=reported.get('pretty-name') or reported.get('name'), platform=platform,
+                agent_status='stopped' if resource.get('status')!='running' else
+                'responding' if responding or reported else 'unavailable')
 
 
 def verify_identity(p, target, expected):
@@ -252,27 +258,58 @@ def register(app, manager, lifecycle):
         verified_at=management.verified_login_time(existing,identity,credential.get('updated'))
         return jsonify(**target, identity=identity,name=resource.get('name') or config.get('name'),
             status=resource.get('status'),cores=resource.get('maxcpu'),memory=resource.get('maxmem'),**discovery,
+            hardware=vm_hardware.summary(config), uptime=resource.get('uptime'), cpu=resource.get('cpu'),
+            memory_used=resource.get('mem'),
             connection={k:existing[k] for k in ('platform','host','port','credential_id','updated') if k in existing},
             suggested_credential_id=suggested,
             verified_at=verified_at,
             logins=[{k:c[k] for k in ('id','name','platform')} for c in manager.all('credentials')],
             jobs=scoped_jobs(manager,target))
 
+    @app.post('/api/simple/machine/options')
+    def machine_options():
+        data=request.get_json()
+        target=management.target(data)
+        node=target['node']
+        action=data.get('for')
+        if action not in ('media','network','add-disk','restore-backup'):
+            raise ValueError('Select the machine setting to edit.')
+        with operations.proxmox_session() as client:
+            verify_identity(client,target,data.get('identity'))
+            if action=='network':
+                return jsonify(network=[{k:n.get(k) for k in ('iface','type','active')} for n in
+                    client.call('GET',f'nodes/{node}/network') if n.get('type') in ('bridge','OVSBridge')])
+            content='iso' if action=='media' else 'images'
+            stores=[s for s in client.call('GET',f'nodes/{node}/storage',content=content,enabled=1)
+                    if s.get('active') and content in s.get('content','').split(',')]
+            if action=='media':
+                isos=[]
+                for store in stores:
+                    name=management.word(store['storage'],'ISO storage')
+                    isos.extend(dict(volid=item['volid']) for item in
+                                client.call('GET',f'nodes/{node}/storage/{name}/content',content='iso')
+                                if not any(prefix in item['volid'] for prefix in vm_hardware.GENERATED))
+                return jsonify(isos=isos)
+            result=dict(storage=[{k:s.get(k) for k in ('storage','active','content','avail')} for s in stores])
+            if action=='restore-backup':
+                result['next_id']=int(client.call('GET','cluster/nextid'))
+            return jsonify(result)
+
+    @app.post('/api/simple/machine/metrics')
+    def machine_metrics():
+        data=request.get_json()
+        with operations.proxmox_session() as client:
+            return jsonify(vm_hardware.metrics(client,management.target(data),data.get('identity'),data.get('timeframe','hour')))
+
     @app.post('/api/simple/machine/backup')
     def machine_backup():
         data=request.get_json()
         target=management.target(data)
-        p=operations.Proxmox()
-        _,config=lifecycle.guest(p,target,False)
-        if stable_identity(config)!=data.get('identity'): raise ValueError('Machine changed. Refresh its details.')
-        latest=None
-        for store in p.call('GET',f"nodes/{target['node']}/storage",content='backup',enabled=1):
-            if not store.get('active') or 'backup' not in store.get('content','').split(','): continue
-            path=f"nodes/{target['node']}/storage/{management.word(store['storage'])}/content"
-            for entry in p.call('GET',path,content='backup',vmid=target['vmid']):
-                if source_vmid(entry)==target['vmid'] and (latest is None or entry['ctime']>latest['ctime']):
-                    latest={k:entry.get(k) for k in ('volid','ctime','size')}
-        return jsonify(latest=latest)
+        with operations.proxmox_session() as client:
+            _,config=lifecycle.guest(client,target,False)
+            if stable_identity(config)!=data.get('identity'):
+                raise ValueError('Machine changed. Refresh its details.')
+            return jsonify(backup_coverage.machine_archives(client,target))
 
     @app.post('/api/simple/machine/connect')
     def machine_connect():

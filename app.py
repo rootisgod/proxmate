@@ -20,6 +20,7 @@ import diagnostics
 import dashboard_backup
 import job_queue
 import lab_power
+import lab_maintenance
 import windows_artifacts
 import winrm_setup
 from provisioning import answer_recorder
@@ -106,6 +107,8 @@ def start_trace():
 def protect():
     if request.path in ('/', '/help', '/api/health', '/api/openapi.json', '/api/docs') or request.path.startswith('/static/'):
         return
+    if request.endpoint=='iso_chunk':
+        request.max_content_length=iso_staging.CHUNK
     if request.method=='POST' and request.path=='/api/simple/labs/import':
         request.max_content_length=3*1024*1024
     if request.method=='POST' and request.path in ('/api/dashboard-backup/preview','/api/dashboard-backup/restore'):
@@ -113,7 +116,10 @@ def protect():
     if request.method not in ('GET', 'HEAD', 'OPTIONS'):
         if request.headers.get('Origin') and request.headers['Origin'] != request.host_url.rstrip('/'):
             return jsonify(error='Cross-origin requests are not allowed'), 403
-        if not request.is_json:
+        if request.endpoint=='iso_chunk':
+            if request.mimetype!='application/octet-stream':
+                return jsonify(error='Send raw ISO bytes as application/octet-stream.'),415
+        elif not request.is_json:
             return jsonify(error='Use application/json'), 415
     if request.path == '/api/login': return
     token = request.headers.get('Authorization', '').removeprefix('Bearer ')
@@ -133,7 +139,7 @@ def headers(response):
         style_sources += f" 'nonce-{g.style_nonce}'"
         response.headers['Cache-Control'] = 'no-store'
     response.headers['Content-Security-Policy'] = f"default-src 'self'; style-src {style_sources}; script-src 'self'; frame-ancestors 'none'"
-    if request.path == '/static/remote.html':
+    if request.path in ('/static/remote.html','/static/console.html'):
         response.headers['Content-Security-Policy'] += "; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'"
         response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith('/api/'):
@@ -400,6 +406,8 @@ def run_next_job():
     recording=answer_recorder.set(lambda xml,helper:windows_artifacts.save(db,encode_payload,row['id'],xml,helper))
     try:
         payload=decode_payload(row['payload'])
+        if 'deadline' in payload and (payload['server_id']!=server.current()['id'] or time.time()>payload['deadline']):
+            raise ValueError('The maintenance window passed or the selected server changed. Review again.')
         lab_task=payload.get('action')=='manage' and payload['plan'].get('lab_existing')
         if (payload.get('lab_run_id') or lab_task) and payload.get('server_id')!=server.current()['id']:
             raise ValueError('The selected server changed after this lab was approved.')
@@ -414,8 +422,11 @@ def run_next_job():
         if wait:
             if not resume_guest(row,wait,payload,log): return True
         elif payload['action']=='winrm-setup': winrm_setup.execute(manager,payload,log)
+        elif payload['action']=='iso-job': iso_jobs.execute(manager,iso_uploads,payload['plan'],row['id'],log)
         elif payload['action']=='lab-power':
             lab_power.execute(manager, labs.deployment(payload['lab_run_id']), payload['plan'], log)
+        elif payload['action']=='lab-maintenance':
+            lab_maintenance.execute(manager,labs.deployment(payload['lab_run_id']),payload['plan'],log)
         elif payload['action']=='manage':
             manager.execute(payload['plan'],log,row['id'])
             if payload['plan']['operation']=='tasks': lifecycle.record_tasks(payload['plan'],row['id'])
@@ -511,6 +522,8 @@ from management import connection_recovery_targets, register
 manager = register(app, db, encode_payload, decode_payload)
 activity.register(app, manager)
 backup_coverage.register(app)
+import host_health
+host_health.register(app,manager)
 from lifecycle import register as register_lifecycle
 lifecycle = register_lifecycle(app,manager)
 from simple_flow import register as register_simple
@@ -521,8 +534,14 @@ from lab_sources import register as register_lab_sources
 from media_library import register as register_media_library
 register_lab_exchange(app,manager)
 labs = register_lab_runs(app,manager,simple)
+import maintenance_timers
+maintenance_timers.register(app,manager)
 register_lab_sources(app,manager,lifecycle)
 register_media_library(app)
+import iso_staging
+iso_uploads=iso_staging.register(app)
+import iso_jobs
+iso_jobs.register(app,manager,iso_uploads)
 
 from server_connection import ServerConnection
 import operations
@@ -532,16 +551,19 @@ dashboard_backup.register(app, manager, server, admin_password)
 from machine import register as register_machine
 import remote_tunnel
 import remote_guest
+import vm_console
 resolve_remote = register_machine(app,manager,lifecycle)
-browser_sessions = remote_tunnel.register(app, server, remote_guest.resolver(manager, resolve_remote))
+browser_sessions = remote_tunnel.register(app, server, remote_guest.resolver(manager, resolve_remote),
+                                          vm_console.Console(manager, labs))
 winrm_setup.register(app,manager,lifecycle)
 
 # A pin keeps the selected server stable during slow I/O without holding up worker claims.
 PINNED_REQUESTS = {
     'state', 'resources', 'build_console', 'machine_details', 'machine_connect', 'machine_backup', 'backup_inventory',
-    'machine_remote_access', 'discover_drive_letters', 'winrm_review', 'editions', 'options',
+    'machine_remote_access', 'machine_metrics', 'machine_options', 'discover_drive_letters', 'winrm_review', 'editions', 'options',
     'guest_recovery_plan', 'lab_plan', 'lab_inspect', 'lab_power_plan', 'lab_import', 'lab_export', 'lab_create_pack',
     'lab_machine_source', 'media_inventory', 'media_verify',
+    'iso_usage','iso_plan','iso_chunk','lab_maintenance_plan','lab_insights','snapshots',
 }
 
 
@@ -582,7 +604,7 @@ def validate_post_body():
     # Enforce the documented shape after authentication and server selection.
     # Flask caches the parsed object. Login validates after applying its attempt limit.
     if (request.method == 'POST' and request.endpoint and request.path.startswith('/api/')
-            and request.endpoint not in ('login', 'logout', 'delete_record', 'guided_recipe_delete')):
+            and request.endpoint not in ('login', 'logout', 'delete_record', 'guided_recipe_delete','iso_chunk')):
         json_object()
 
 
@@ -632,10 +654,12 @@ def recover_worker_state():
 def scheduler():
     while True:
         try:
+            iso_uploads.reap()
             with server.lock:
                 if server.read().get('connected'):
                     manager.tick()
                     lifecycle.tick()
+                    maintenance_timers.tick(manager)
         except Exception:
             app.logger.error('Schedule tick failed; no immediate retry. Check data volume availability.')
         time.sleep(15)

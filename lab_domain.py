@@ -3,6 +3,7 @@ import ipaddress
 
 from guest_tasks import DOMAIN_CONTROLLER, DOMAIN_MEMBER
 import lab_inspection
+import lab_membership
 import machine
 import management
 import operations
@@ -46,7 +47,7 @@ def resolve_controller(manager, client, binding, target, config):
             or member.get('dns_from') != controller['key'] or controller['key'] not in member['after']
             or management.target(target) != management.target(member)):
         raise ValueError('The DNS binding does not match the reviewed deployment.')
-    identities = lab_inspection.recorded_identities(manager, run, [member, controller])
+    identities = lab_membership.recorded_identities(manager, run, [member, controller])
     identity = identities.get(controller['key'])
     if not identities.get(member['key']) or identities[member['key']] != lab_machine_identity(config):
         raise ValueError('The member identity changed before DNS setup.')

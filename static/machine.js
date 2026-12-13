@@ -16,6 +16,17 @@ function guestConsole(target,name){
   return url.href;
 }
 
+function vmConsoleLink(target,server,watch=false){
+  const link=document.createElement('a');
+  const params=new URLSearchParams({server,...target});
+  if(watch)params.set('watch','1');
+  link.href='/static/console.html#'+params;
+  link.target='_blank';
+  link.rel='noopener noreferrer';
+  link.textContent=watch?'Watch installation ↗':'Open console in browser ↗';
+  return link;
+}
+
 async function connectOptions(guest){
   const menu=$('#connect-menu'),status=$('#connect-status'),options=$('#connect-options');
   const server=serverInfo.id,name=machineName(guest),target={node:guest.node,vmid:guest.vmid};
@@ -33,9 +44,11 @@ async function connectOptions(guest){
     const info=await api('simple/machine',target);
     if(!current())return;
     if(info.name&&info.name!==name)throw Error('The machine name changed. Refresh Inventory.');
-    if(!info.identity||info.status!=='running'||!info.addresses.length)
-      throw Error('Check that this VM is running and its guest agent reports an IP address.');
+    if(!info.identity||info.status!=='running')
+      throw Error('Start the VM and check its identity before connecting.');
     target.identity=info.identity;
+    options.prepend(vmConsoleLink(target,server));
+    if(!info.addresses.length)throw Error('No IP reported. Use the VM console during startup or when the guest network is down.');
     const remote=await api('simple/machine/remote-access',target);
     if(!current())return;
     if(!remote.kind)throw Error('The guest is not reporting an available desktop or terminal. Try its console.');
@@ -119,9 +132,10 @@ function jobConnectionActions(job,log){
   log.before(actions);
 }
 
-async function openMachine(target, push=false, {refreshConnection=false,reviewedIdentity}={}){
-  const page={target,server:serverInfo.id,reviewedIdentity};
-  if(push)history.pushState({},'', '#machine/'+[page.server,target.node,target.vmid].map(encodeURIComponent).join('/'));
+async function openMachine(target, push=false, {refreshConnection=false,reviewedIdentity,section}={}){
+  const keep=!push&&!refreshConnection&&machinePage&&machineKey(machinePage.target)===machineKey(target);
+  const page={target,server:serverInfo.id,reviewedIdentity,section:section||(keep&&machinePage.section)||'overview'};
+  if(push)history.pushState({},'',machineRoute(page));
   machinePage=page;view='machine';renderMachine();
   try{
     const data=await api('simple/machine',reviewedIdentity?{...target,reviewed_identity:reviewedIdentity}:target);
@@ -139,9 +153,16 @@ async function openMachine(target, push=false, {refreshConnection=false,reviewed
     if(refreshConnection&&$('#machine-connect'))connectMachine(page);
     try{
       const result=await api('simple/machine/backup',{...target,identity:data.identity});
-      page.backup=result.latest?new Date(result.latest.ctime*1000).toLocaleString()+' · '+result.latest.volid:'No backup found';
+      page.archives=result.archives||(result.latest?[result.latest]:[]);
+      page.backupGap=backupGap(result.coverage);
+      const visible=result.latest?new Date(result.latest.ctime*1000).toLocaleString()+' · '+result.latest.volid:
+        page.backupGap?'Backup unknown':'No backup found';
+      page.backup=visible+(page.backupGap?' · '+page.backupGap:'');
     }catch{page.backup='Backup storage unavailable'}
-    if(currentMachine(page)&&$('#machine-backup'))$('#machine-backup').textContent=page.backup;
+    if(currentMachine(page)&&$('#machine-backup')){
+      $('#machine-backup').textContent=page.backup;
+      if(page.section==='backups')drawMachineBackups(page);
+    }
   }catch(err){
     if(currentMachine(page)){page.error=err.message;renderMachine()}
   }
@@ -149,9 +170,11 @@ async function openMachine(target, push=false, {refreshConnection=false,reviewed
 
 function restoreMachineLocation(){
   const parts=location.hash.split('/');
-  if(parts[0]!=='#machine'||!serverInfo?.connected||parts[1]!==serverInfo.id||parts.length!==4||!/^\d+$/.test(parts[3]))return false;
+  if(parts[0]!=='#machine'||!serverInfo?.connected||parts[1]!==serverInfo.id||![4,5].includes(parts.length)||!/^\d+$/.test(parts[3]))return false;
   const target={node:parts[2],vmid:Number(parts[3])};
-  if(!machinePage||!currentMachine(machinePage)||machineKey(machinePage.target)!==machineKey(target))openMachine(target);
+  const section=machineTabs.some(t=>t[0]===parts[4])?parts[4]:'overview';
+  if(!machinePage||!currentMachine(machinePage)||machineKey(machinePage.target)!==machineKey(target))openMachine(target,false,{section});
+  else if(machinePage.section!==section)selectMachineTab(machinePage,section,false);
   return true;
 }
 
@@ -171,6 +194,8 @@ function renderMachine(){
   }
   const guestName=d.name||'VM '+d.vmid;
   const url=guestConsole(d,guestName);
+  const display=d.status==='running'&&d.identity?vmConsoleLink({node:d.node,vmid:d.vmid,identity:d.identity},page.server):null;
+  if(display)display.className='button-link';
   const connection=d.connection;
   const savedIP=connection.host&&(/^\d+(\.\d+){3}$/.test(connection.host)||connection.host.includes(':'));
   const addressChanged=savedIP&&d.addresses.length>0&&!d.addresses.some(a=>a.host===connection.host);
@@ -186,16 +211,18 @@ function renderMachine(){
   const rows=d.jobs.map(j=>`<li><button data-log="${esc(j.id)}"><span>${esc(j.operation)}</span><span class="pill ${esc(j.status)}">${esc(j.status)}</span></button></li>`).join('');
   const hosts=d.addresses.map(i=>`<li><span>${esc(i.host)} <small>${esc(i.interface)}</small></span><button data-copy-ip="${esc(i.host)}" aria-label="Copy ${esc(i.host)}">Copy IP</button></li>`).join('');
   $('#content').innerHTML=back+title(esc(guestName),esc(d.node)+' · VM '+esc(d.vmid),
-    `<div class="row-actions machine-controls">${powerButton(d)} <span id="machine-remote"></span><a class="console-link" target="_blank" rel="noopener noreferrer" href="${esc(url)}">Open console ↗</a></div>`)+
-    `<section class="panel machine-facts" aria-label="Machine details"><div>Status<strong><span class="pill ${esc(d.status)}">${esc(d.status)}</span></strong></div><div>Operating system<strong>${esc(os)}</strong></div><div>Processors<strong>${esc(d.cores??'—')} vCPU</strong></div><div>Memory<strong>${d.memory?(d.memory/1073741824).toLocaleString()+' GiB':'—'}</strong></div></section>
+    `<div class="row-actions machine-controls"><span id="machine-remote"></span>${display?.outerHTML||''}${d.status==='running'?vmButton('Restart','restart'):''}${powerButton(d)}</div>`)+
+    machineSummary(page,os)+
+    `<div id="vm-overview">
     <div class="machine-panels"><section class="panel machine-card"><h2>Guest connection</h2><p>${esc(guidance)}</p>${connection.host?`<p>${esc(connection.platform==='windows'?'HTTPS WinRM':'SSH')} · ${esc(connection.host)} · port ${esc(connection.port)}</p>`:''}
     <div class="row-actions">${connectable?`<button id="machine-connect" class="${d.verified_at&&!addressChanged?'':'primary'}">${addressChanged?'Verify new address':d.verified_at?'Retest login':connection.host?'Verify login':'Connect this machine'}</button>`:''}
     ${d.status==='running'?`<button data-simple="apply" data-id="${esc(d.vmid)}" class="${d.verified_at&&!addressChanged?'primary':''}">Run script</button>`:''}
     ${d.platform==='windows'&&d.identity?'<button id="machine-winrm">Check WinRM setup</button>':''}
     ${mgButton('Manual settings','connection',d.vmid)}</div></section>
-    <section class="panel machine-card"><h2>Network</h2>${hosts?`<ul class="address-list">${hosts}</ul>`:'<p>No guest addresses reported.</p>'}<button type="button" id="refresh-machine-network">Refresh connection</button></section></div>
-    <section class="panel machine-card"><h2>Latest backup for VM ${esc(d.vmid)}</h2><p id="machine-backup">${esc(page.backup||'Checking backup storage…')}</p></section>
-    <section class="recent-jobs"><h2>Recent jobs for VM ${esc(d.vmid)}</h2>${rows?`<ul>${rows}</ul>`:'<p>No matching jobs in the last 100 operations.</p>'}</section>`;
+    <section class="panel machine-card"><h2>Network</h2>${hosts?`<ul class="address-list">${hosts}</ul>`:'<p>No guest addresses reported.</p>'}<div class="row-actions"><button type="button" id="refresh-machine-network">Refresh connection</button><a class="console-link" target="_blank" rel="noopener noreferrer" href="${esc(url)}">Proxmox console ↗</a></div></section></div>
+    <section class="panel machine-card vm-backup-bar"><div><h2>Latest visible backup for VM ${esc(d.vmid)}</h2><p id="machine-backup">${esc(page.backup||'Checking backup storage…')}</p></div>${vmButton('Back up now','backup')}</section>
+    <section class="recent-jobs"><h2>Recent jobs for VM ${esc(d.vmid)}</h2>${rows?`<ul>${rows}</ul>`:'<p>No matching jobs in the last 100 operations.</p>'}</section></div><div id="vm-section" hidden></div>`;
+  selectMachineTab(page,page.section,false);
   if(page.remoteKind)machineRemote(page.remoteKind,{...page.target,identity:d.identity},page.server,d.name);
   if($('#machine-winrm'))$('#machine-winrm').onclick=()=>openWinRMSetup(page);
   if($('#machine-connect'))$('#machine-connect').onclick=()=>connectMachine(page);
@@ -257,7 +284,12 @@ document.addEventListener('click',async e=>{
   }
   if(b.dataset.machine||b.dataset.refreshConnection){
     const guest=mgGuests().find(r=>machineKey(r)===(b.dataset.machine||b.dataset.refreshConnection));
-    if(guest)await openMachine({node:guest.node,vmid:guest.vmid},true,{refreshConnection:!!b.dataset.refreshConnection});
+    if(guest)await openMachine({node:guest.node,vmid:guest.vmid},true,{refreshConnection:!!b.dataset.refreshConnection,section:b.dataset.section});
+  }
+  if(b.dataset.restartVm){
+    b.closest('details').open=false;
+    const guest=mgGuests().find(r=>machineKey(r)===b.dataset.restartVm);
+    if(guest)await openPowerRun('restart',[guest]).catch(e=>notice(e.message));
   }
   if(b.dataset.copyIp){
     try{await navigator.clipboard.writeText(b.dataset.copyIp);notice('Copied '+b.dataset.copyIp)}

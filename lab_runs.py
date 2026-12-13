@@ -11,6 +11,7 @@ import diagnostics
 import guest_review
 import lab_domain
 import lab_inspection
+import lab_maintenance
 import lab_pack
 import lab_power
 import management
@@ -231,7 +232,8 @@ class LabRuns:
             else:
                 rows = con.execute(query)
             runs = [self.manager.decode(r['value']) for r in rows]
-            return [self.status(con, r) for r in sorted(runs, key=lambda r: r['created'], reverse=True)
+            pending = lab_maintenance.pending(self.manager,con,server_id)
+            return [dict(self.status(con, r),**pending.get(r['id'],{})) for r in sorted(runs, key=lambda r: r['created'], reverse=True)
                     if r['server_id'] == server_id]
 
     def deployment(self, ident):
@@ -239,6 +241,45 @@ class LabRuns:
         if not matches:
             raise NotFound('Lab deployment not found on the selected server.')
         return matches[0]
+
+    def setup(self, run):
+        """Recover only placement hints. Credentials, approved IDs and in-place targets never carry over."""
+        pack = self.manager.get('lab-packs',run['pack_id'])
+        if pack['server_id']!=run['server_id']:
+            raise ValueError('The original definition is unavailable on this server.')
+        machines = pack['manifest']['machines']
+        if set(machines)!={r['key'] for r in run['machines']}:
+            raise ValueError('The saved roles changed. Open the lab definition directly.')
+        bindings = {}
+        with self.manager.db() as con:
+            for role in run['machines']:
+                if role['mode']!='create':
+                    continue
+                key=role['key']
+                source=machines[key]['source']['kind']
+                row=con.execute('''SELECT j.payload FROM jobs j JOIN lab_jobs l ON l.job_id=j.id
+                                    WHERE l.run_id=? AND j.id=?''',(run['id'],role['job_id'])).fetchone()
+                if not row:
+                    raise ValueError('The original placement is missing. Open the lab definition directly.')
+                payload=self.manager.decode(row['payload'])
+                plan=payload['plan']
+                cfg=plan['config']
+                if (payload['action']!='simple' or payload.get('lab_run_id')!=run['id'] or
+                        payload.get('server_id')!=run['server_id'] or management.target(cfg)!=management.target(role)
+                        or cfg.get('name')!=role['name'] or source=='existing'):
+                    raise ValueError('The original build does not match this role.')
+                hints={k:cfg[k] for k in ('name','node','bridge','storage') if k in cfg}
+                boot=cfg.get('bootstrap',{})
+                hints['iso_storage']=cfg.get('iso_storage') or boot.get('seed_storage')
+                if source=='template':
+                    hints['template_id']=cfg.get('template',{}).get('source')
+                elif source=='iso':
+                    hints['source']=plan.get('source')
+                    hints['agent_iso']=boot.get('agent_iso')
+                if role.get('dns_from'):
+                    hints['dns_from']=role['dns_from']
+                bindings[key]={k:v for k,v in hints.items() if type(v) in (str,int)}
+        return dict(run_id=run['id'],server_id=run['server_id'],pack_id=run['pack_id'],bindings=bindings)
 
 
 def register(app, manager, simple):
@@ -260,6 +301,10 @@ def register(app, manager, simple):
     def lab_run(ident):
         return jsonify(labs.deployment(ident))
 
+    @app.get('/api/simple/labs/runs/<ident>/setup')
+    def lab_setup_hints(ident):
+        return jsonify(labs.setup(labs.deployment(ident)))
+
     @app.post('/api/simple/labs/runs/<ident>/power/plan')
     def lab_power_plan(ident):
         data = fields(request.get_json(), ('operation',), 'lab power review')
@@ -269,6 +314,19 @@ def register(app, manager, simple):
     def lab_power_run(ident):
         data = fields(request.get_json(), ('plan_id','confirmed'), 'lab power confirmation')
         return jsonify(lab_power.confirm(manager, labs.deployment(ident), data)), 202
+
+    @app.get('/api/simple/labs/runs/<ident>/maintenance')
+    def lab_maintenance_state(ident):
+        return jsonify(lab_maintenance.state(manager,labs.deployment(ident)))
+
+    @app.post('/api/simple/labs/runs/<ident>/maintenance/plan')
+    def lab_maintenance_plan(ident):
+        return jsonify(lab_maintenance.review(manager,labs.deployment(ident),request.get_json()))
+
+    @app.post('/api/simple/labs/runs/<ident>/maintenance/run')
+    def lab_maintenance_run(ident):
+        data=fields(request.get_json(),('plan_id','confirmed','risk_confirmed','confirmation'),'lab maintenance confirmation')
+        return jsonify(lab_maintenance.confirm(manager,labs.deployment(ident),data)),202
 
     @app.post('/api/simple/labs/runs/<ident>/inspect')
     @app.get('/api/simple/labs/runs/<ident>/console')

@@ -159,8 +159,10 @@ def restore_complete(con, manager, tables):
             row = dict(row)
             if table == 'jobs' and row['status'] in ACTIVE:
                 row.update(status='interrupted', updated=time.time(), log=row['log']+'\nDashboard restored. Inspect the guest before retrying.')
-            if table == 'records' and row['kind'] in ('schedules','backup-policies'):
+            if table == 'records' and row['kind'] in ('schedules','backup-policies','maintenance-timers'):
                 row['value'] = dict(row['value'], enabled=False)
+                if row['kind']=='maintenance-timers' and 'outcome' not in row['value']:
+                    row['value']['outcome'] = 'Disabled on restore. Review again.'
             if table == 'server_connection':
                 row['value'] = dict(row['value'], connected=False)
             if table == 'server_archives':

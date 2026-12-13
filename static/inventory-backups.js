@@ -22,22 +22,39 @@ function backupLabel(report,guest){
     'Backup '+esc(when)+' · '+esc(row.latest.storage)+'</small>';
 }
 
-function displayBackupReport(panel,data){
-  const report={...data,filter:'all',byGuest:new Map(data.machines.map(m=>[machineKey(m),m]))};
+function backupGap(node){
+  if(!node||node.status==='complete')return '';
+  const skipped=node.stores.filter(s=>s.status!=='checked').map(s=>s.storage+' ('+s.status+')');
+  return skipped.join(', ')||(node.status==='unconfigured'?'No backup storage configured':'Could not read backup storage');
+}
+
+function displayBackupReport(panel,data,filter='all'){
+  const report={...data,filter,byGuest:new Map(data.machines.map(m=>[machineKey(m),m]))};
   panel.report=report;
   const {machines,nodes}=report;
   const count=filter=>machines.filter(m=>backupMatches(report,m,filter)).length;
-  const problems=nodes.filter(n=>n.status!=='complete').map(n=>{
-    const skipped=n.stores.filter(s=>s.status!=='checked').map(s=>s.storage+' ('+s.status+')');
-    return n.node+' · '+(skipped.join(', ')||(n.status==='unconfigured'?'No backup storage configured':'Could not read backup storage'));
-  });
+  const problems=nodes.filter(n=>n.status!=='complete').map(n=>n.node+' · '+backupGap(n));
   panel.innerHTML='<div class="backup-result"><div><strong>Backups found for '+count('found')+' of '+machines.length+' VMs</strong>'+
     '<small>Checked '+esc(new Date(data.checked_at*1000).toLocaleString())+' · Matched by VM ID. Verify the archive before restoring.</small></div>'+
     '<label>Backup filter<select id="backup-filter">'+[['all','All VMs'],['missing','No archive found'],['old','Older than 7 days'],
       ['unknown','Unknown'],['found','Archive found']].map(([key,label])=>'<option value="'+key+'">'+label+' ('+count(key)+')</option>').join('')+
     '</select></label><button type="button" data-hide-backups>Close</button></div>'+
     (problems.length?'<p class="backup-gaps">'+esc(problems.join(' · '))+'. Missing results are marked unknown.</p>':'');
+  panel.querySelector('select').value=filter;
   panel.querySelector('select').onchange=event=>{report.filter=event.target.value;updateMachineInventory()};
+}
+
+function openBackupReport(report,filter){
+  if(!report||report.server_id!==serverInfo?.id)return notice('The selected server changed. Refresh Health.');
+  machineFilters.query='';
+  machineFilters.status='all';
+  navigateWorkspace('machines');
+  const panel=$('#inventory-backups');
+  if(!panel)return;
+  displayBackupReport(panel,report,filter);
+  $('#check-backups').textContent='Check again';
+  updateMachineInventory();
+  $('#backup-filter').focus();
 }
 
 async function scanBackups(button){
@@ -60,7 +77,7 @@ async function scanBackups(button){
 
 function commonBackupStores(guests){
   const nodes=[...new Set(guests.map(g=>g.node))];
-  const report=$('#inventory-backups').report;
+  const report=$('#inventory-backups')?.report;
   const byNode=nodes.map(node=>{
     if(report){
       const found=report.nodes.find(n=>n.node===node);

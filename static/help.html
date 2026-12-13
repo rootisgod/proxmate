@@ -41,12 +41,17 @@
       <div><h2>Recreate labs</h2><ul>
         <li><a href="#repeatable-lab">Build and share a lab pack</a></li>
         <li><a href="#inspect-deployment">Check a deployed lab</a></li>
-        <li><a href="#power-lab">Start or shut down a lab</a></li>
+        <li><a href="#power-lab">Start, restart or shut down a lab</a></li>
+        <li><a href="#maintain-lab">Checkpoints, timers and fresh copies</a></li>
         <li><a href="#domain-lab">Domain controller and member</a></li>
       </ul></div>
       <div><h2>Maintain machines</h2><ul>
+        <li><a href="#vm-console">Watch an installation</a></li>
         <li><a href="#browser-session">RDP and SSH in a tab</a></li>
+        <li><a href="#machine-controls">Edit a VM or troubleshoot performance</a></li>
+        <li><a href="#machine-snapshots">Take or restore a snapshot</a></li>
         <li><a href="#capacity">Check resource use</a></li>
+        <li><a href="#network-and-health">Network map and health checks</a></li>
         <li><a href="#backup-coverage">Find and back up VMs</a></li>
         <li><a href="#find-job">Find a job and check the queue</a></li>
         <li><a href="#repair-connection">Recover a failed script run</a></li>
@@ -94,10 +99,13 @@
           <h3>How do I find out which installer ISOs I can use?</h3>
           <ol>
             <li>Open <a href="/#media">ISO library</a> and choose the <strong>Proxmox server</strong> where you plan to build. Proxmox calls each server a <em>node</em>. The list shows files in the Proxmate ISO folder and ISO storage available to that server. A <strong>Candidate</strong> is a filename match.</li>
+            <li>Need an image? Choose <strong>Add ISO</strong>. Use <strong>From computer</strong> for your own installer or <strong>Download</strong> for Ubuntu, Debian, Rocky Linux or the VirtIO drivers. Pick a destination. Paste a trusted SHA-256 if you have one. For example, choose Ubuntu Server 24.04 LTS, choose <strong>Review download</strong>, check the filename and storage and select <strong>Download ISO</strong>. Follow the job in Activity.</li>
             <li>Choose <strong>Check media</strong> on a file to inspect it, or <strong>Check installers</strong> to check one candidate for each unverified OS family. If prompted, configure verified Proxmox SSH in <a href="/#server">Server settings</a>. For Windows, select the VirtIO guest-tools ISO too.</li>
             <li>Look for <strong>Verified</strong> and, for Windows, inspect the reported editions. Choose <strong>Use in Create</strong> to carry that file and server into the wizard. A guided build copies the installer when needed.</li>
           </ol>
           <p><strong>To copy a file ahead of time,</strong> choose <strong>Copy to Proxmox storage…</strong> beside a file in the Proxmate ISO folder. Pick the destination ISO storage on your server and choose <strong>Copy ISO</strong>. The original stays in the folder.</p>
+          <p>When uploading from your computer, keep this tab open through <strong>Upload for review</strong>. Check the calculated hash and destination, then choose <strong>Save to storage</strong>. Existing filenames are protected. The staged file expires after 30 minutes of inactivity or a dashboard restart.</p>
+          <p>Choose <strong>Details</strong> to see which guests, templates or snapshots use a file. Choose <strong>Review checksum</strong> to calculate SHA-256 or compare it with a supplied value. Proxmox files require verified SSH to that node. <strong>Review deletion</strong> is available for eligible, unused Proxmox images. You must acknowledge deletion and type the filename. A missing or incomplete attachment check blocks removal.</p>
           <p class="result"><strong>Two storage choices.</strong> The installer ISO is what the guest boots. <strong>Setup media storage</strong> is where Proxmate writes the extra media containing this VM’s unattended installation settings. The VM’s system disk has its own storage choice.</p>
         </article>
       </section>
@@ -143,7 +151,7 @@
           <h3>Which machines from a deployment are still here?</h3>
           <ol>
             <li>Open <a href="/#labs">Labs → Deployments</a> and choose <strong>View deployment</strong>. The job result shows what happened at deployment time. Select <strong>View log</strong> to investigate a role.</li>
-            <li>Choose <strong>Check machines</strong> to compare the original records with the current machines. A matched VM shows its power state and any saved login verification that still matches its credential. <strong>Open console</strong> checks the running guest again before opening Proxmox.</li>
+            <li>Choose <strong>Check machines</strong> to compare the original records with the current machines. A matched VM shows its power state and any saved login verification that still matches its credential. <strong>Open console in browser</strong> checks the running guest again and opens its display in Proxmate.</li>
             <li>Read the <strong>Cleanup preview</strong>. For example, a stopped test server created by this lab can be listed for manual review. An existing VM used for a script, a shared login and a replacement guest that reused an ID stay protected.</li>
           </ol>
           <p class="result"><strong>Read only.</strong> The check makes no guest changes and removes nothing. Verify backups and dependencies separately before any manual cleanup. Use <strong>Refresh status</strong> for job progress and <strong>Check machines</strong> for a new inventory check.</p>
@@ -152,10 +160,23 @@
           <h3>How do I start a lab for the weekend and shut it down afterwards?</h3>
           <ol>
             <li>Open <a href="/#labs">Labs → Deployments</a> and choose <strong>View deployment</strong> for a successful lab. Check any services you depend on outside the lab. VMs used only for scripts stay untouched.</li>
-            <li>Choose <strong>Start lab…</strong> or <strong>Shut down lab…</strong>. Read the VM IDs, order and skipped machines. For example, if <code>web</code> depends on <code>db</code>, startup powers on <code>db</code> first and shutdown starts with <code>web</code>.</li>
+            <li>Choose <strong>Start lab…</strong>, <strong>Restart…</strong> or <strong>Shut down lab…</strong>. Read the VM IDs, order and skipped machines. For example, if <code>web</code> depends on <code>db</code>, startup powers on <code>db</code> first and shutdown starts with <code>web</code>. Restart cycles only the running machines, shutting down dependents first.</li>
             <li>Confirm the listed changes and choose the button showing the number of VMs. Watch the job in <a href="/#jobs">Activity</a>. Use <strong>Check machines</strong> again to verify the final states.</li>
           </ol>
           <p class="result"><strong>Check the applications yourself.</strong> Proxmate waits for each power state. It does not rerun scripts or test services. Graceful shutdown allows 120 seconds per VM and never forces a stop. On failure, earlier changes remain and later actions stop. Inspect the lab before starting a fresh review.</p>
+        </article>
+        <article id="maintain-lab">
+          <h3>How can I return to a clean lab after testing?</h3>
+          <ol>
+            <li>Open <a href="/#labs">Labs → Deployments</a>, choose <strong>View deployment</strong> on a successful build, then <strong>Manage lab…</strong>. Check storage and take an independent backup before making changes. Existing VMs used for scripts stay outside these actions.</li>
+            <li>Choose <strong>New checkpoint…</strong>, enter a name such as <code>before-changes</code> and choose <strong>Review checkpoint</strong>. Check the machines and confirm. Proxmate shuts down running VMs, captures each guest’s disks and configuration while all are off, then starts only those previously running. Wait for the job to succeed before testing.</li>
+            <li>To undo your experiment, choose <strong>Shut down lab…</strong> first. Return to <strong>Manage lab…</strong> and choose <strong>Restore…</strong> beside the checkpoint. Check every machine, acknowledge the loss of newer data and type the lab name. Restored VMs stay off. Check service dependencies, domain replication and time before starting. Verify guest logins again.</li>
+            <li>To keep the current state and free snapshot space, choose <strong>Delete…</strong> beside the checkpoint and confirm its name. A missing or changed snapshot blocks the set. Review partial changes in Activity and on each VM’s <strong>Snapshots</strong> tab.</li>
+          </ol>
+          <p><strong>Finish for the day.</strong> Choose <strong>Set timer…</strong>, keep <strong>Shut down and keep machines</strong>, enter the hours and review the local time. For example, choose four hours for an afternoon lab. The deployment list shows pending times. Cancel a pending timer here or in Schedules. A missed 15-minute window requires another review.</p>
+          <p><strong>Disposable labs.</strong> The other timer choice permanently deletes reviewed machines, disks and snapshots after graceful shutdown. For immediate removal, shut down first, expand <strong>Remove lab machines</strong> and choose <strong>Review deletion…</strong>. Both require a separate acknowledgement and the exact lab name. Saved logins, backups and the definition remain.</p>
+          <p><strong>Another copy.</strong> Choose <strong>Clone…</strong> to suggest new names or <strong>Rebuild…</strong> to use the original names. After removal, use <strong>Reuse lab…</strong>. Both open a fresh setup from the saved definition. Resolve name conflicts, isolate duplicate domains, select local script targets and supply logins before reviewing. Disks and later guest changes are never copied.</p>
+          <p class="result"><strong>Check Activity after each change.</strong> These are sequential jobs. An error stops later steps and can leave VMs off or some snapshots already changed. Proxmate never forces a shutdown or automatically undoes a completed step.</p>
         </article>
         <article id="domain-lab">
           <h3>How do I build a Windows domain controller and join a member server?</h3>
@@ -198,6 +219,15 @@
       </section>
       <section class="guide-group" aria-labelledby="maintain-heading">
         <h2 id="maintain-heading"><span class="bi bi-tools" aria-hidden="true"></span>Maintain machines</h2>
+        <article id="vm-console">
+          <h3>How can I watch an installation or reach a VM with no network?</h3>
+          <ol>
+            <li>Choose <strong>Watch installation</strong> in a guided build log or on a new lab role. Leave the tab open while Proxmate creates the VM and confirms its identity. Watching starts with input off.</li>
+            <li>For an existing VM, open <a href="/#machines">Inventory → Connect → Open console in browser</a>. This works without an IP address, RDP, SSH or a guest agent.</li>
+            <li>Choose <strong>Take control</strong> if watching. Use <strong>Send keys</strong> for the boot menu or Ctrl+Alt+Del. Choose <strong>View only</strong> to turn input off again.</li>
+          </ol>
+          <p class="result">Disconnecting closes the display and leaves the guest running. If it uses a serial console, choose <strong>Open Proxmox console</strong>. If a console expires after 20 minutes without input, reconnect for a fresh session.</p>
+        </article>
         <article id="browser-session">
           <h3>How do I open a desktop or terminal in my browser?</h3>
           <ol>
@@ -211,6 +241,26 @@
           <p>If the gateway cannot connect, check the address and TCP port shown in the error. In Windows, check that the Remote Desktop inbound rule allows the gateway on the active network profile. A new VM may use the Public profile while the built-in RDP task opens only Domain and Private.</p>
           <p>If the browser gateway is unavailable, use <strong>Download RDP file</strong>, <strong>Copy SSH command</strong> or <strong>Open Proxmox console</strong>. Check guest trust errors on the machine page before retrying. Use the console for boot problems or a missing guest agent.</p>
         </article>
+        <article id="machine-controls">
+          <h3>How do I change a VM or find a performance spike?</h3>
+          <ol>
+            <li>Open <a href="/#machines">Inventory</a> and choose the machine name. In <strong>Performance</strong> select a period. Move the time slider with the arrow keys to compare CPU, memory, disk and network activity. A blank reading means Proxmox has no sample.</li>
+            <li>In <strong>Hardware</strong>, choose <strong>Edit</strong> to change the label, start with host, tags and notes. This leaves the name inside the guest unchanged. Choose <strong>Edit order</strong> to select boot devices, <strong>Choose ISO</strong> to mount an installer or <strong>Eject</strong> to empty a drive.</li>
+            <li>To grow a 32 GiB disk to 48 GiB, choose <strong>Expand</strong> and enter <strong>48</strong>. Review the slot and final capacity. After the job succeeds, extend the partition and filesystem inside the guest. For a separate blank disk, shut down and choose <strong>Add disk</strong>. Initialize and format it in the guest. CPU and memory resizing also requires shutdown.</li>
+            <li>Use <strong>Network → Edit adapter</strong> to change the bridge, VLAN or link state. Open the VM console first if you might lose remote access. Review the changes and check Activity for the result.</li>
+          </ol>
+          <p>For a graceful reboot choose <strong>Restart</strong>. For permanent removal, verify a backup, shut down and expand <strong>Hardware → Remove this VM</strong>. Confirm the VM ID, owned disks and snapshots, acknowledge the risk and type the phrase shown. This cannot be undone. Saved logins and backups are retained.</p>
+        </article>
+        <article id="machine-snapshots">
+          <h3>How do I keep a recovery point before making a change?</h3>
+          <ol>
+            <li>Choose the VM in <a href="/#machines">Inventory</a> and open <strong>Snapshots → Take snapshot</strong>. For example, enter <code>before-update</code>, add notes and choose how long to keep it. Review and confirm. The guest disks and configuration are captured without RAM.</li>
+            <li>Check the timeline before continuing. Choose <strong>Keep snapshot</strong> to cancel a pending expiry or <strong>Delete</strong> to remove one recovery point. If no expiry is chosen the snapshot stays until removed.</li>
+            <li>For a <strong>Lab checkpoint</strong>, choose <strong>Manage lab…</strong> to restore or remove the set together. Deleting one member snapshot breaks the set. Snapshots on the other VMs remain available individually. Restoring just one VM can invalidate its link to the deployment.</li>
+            <li>To roll back, shut down the VM, choose <strong>Restore</strong> on the correct point and review the risk. This replaces the current state. A snapshot containing RAM can start the VM. Check the VM identity and login afterwards. For domain controllers, check recovery and replication requirements before reconnecting.</li>
+          </ol>
+          <p>Open <strong>More tools → Schedules → One-time actions</strong> to check or cancel a pending timer. Snapshots depend on the original storage. For a separate copy use <strong>Backups → Back up now</strong>. Check the archive date and VM ID before using <strong>Restore copy</strong>.</p>
+        </article>
         <article id="capacity">
           <h3>Which guest is using the most memory, and how much room is left?</h3>
           <ol>
@@ -218,6 +268,17 @@
             <li>Choose <strong>Running</strong> and sort by <strong>Most RAM used</strong> or <strong>Highest CPU</strong>. Search by name, node, ID or tag, for example <code>media</code>. The <strong>Containers</strong> tab shows LXC guests read-only.</li>
           </ol>
           <p class="result"><strong>Read the units.</strong> A running VM showing 3 GiB / 4 GiB RAM currently uses 3 GiB of its 4 GiB allocation. The header shows the busiest online node for each metric and the fullest available VM storage. These are recent readings. Use <strong>Refresh</strong> for a new reading.</p>
+        </article>
+        <article id="network-and-health">
+          <h3>Which machines share a network and what needs attention?</h3>
+          <ol>
+            <li>Open <a href="/#topology">Network map</a>. Each bridge groups the VM adapters attached to it. Filter by node, bridge or VLAN. Search for a VM, IP, MAC address or tag. For example, choose VLAN 20 to check that a member server and its controller share the intended network.</li>
+            <li>Choose the possible conflicts button to isolate matching addresses. IP comparisons use connected, running guests on the same node, bridge and VLAN. The guest agent must associate the address with an adapter. Trunk IPs and unmatched addresses are excluded. A matching MAC can also flag a stopped guest. Verify any conflict before editing a network.</li>
+            <li>Choose a VM card to open its <strong>Network</strong> tab. Check the bridge, VLAN and link state before reviewing changes. Browser Back returns to the map.</li>
+            <li>Open <a href="/#health">Health</a> and select <strong>Attention</strong> to focus on the most urgent findings. Choose a category such as Backups or Snapshots, or search for a machine. Follow the link beside a finding to inspect it. <strong>Incomplete</strong> means a source could not be verified. <strong>For information</strong> includes disk capacity assigned to stopped guests.</li>
+            <li>Choose <strong>View backups</strong> to open the same results in Inventory. If a store is offline or unavailable, choose <strong>Show unknown VMs</strong> beside the finding. A VM’s <strong>Backups</strong> tab still lists any readable archives. After storage comes back online, choose <strong>Check again</strong> in Inventory.</li>
+          </ol>
+          <p class="result"><strong>Use Refresh after a change.</strong> Both reports read the selected server on demand. They make no guest logins or repairs. Review archive contents before restoring. Checkpoints can share snapshots with the VM timeline, so check the lab before deleting an older snapshot.</p>
         </article>
         <article id="backup-coverage">
           <h3>Which VMs need a backup before I update them?</h3>

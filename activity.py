@@ -17,18 +17,23 @@ LABELS = {
     'linux-template': 'Create Linux template', 'convert-template': 'Convert to template',
     'upload-iso': 'Copy ISO', 'ansible': 'Ansible playbook', 'finish-setup': 'Finish setup',
     'winrm-setup': 'Set up WinRM', 'start': 'Power on', 'shutdown': 'Shut down',
+    'iso-upload':'Upload ISO', 'iso-download':'Download ISO', 'iso-delete':'Delete ISO', 'iso-checksum':'Check ISO checksum',
+    'auto-shutdown':'Scheduled lab shutdown', 'expire-lab':'Expire and delete lab', 'delete-lab':'Delete lab machines',
+    'checkpoint':'Save lab checkpoint','restore-checkpoint':'Restore lab checkpoint','delete-checkpoint':'Delete lab checkpoint',
 }
 
 
 def public_fields(payload, status):
     """Shared projection for legacy jobs, single-job detail and paged history."""
     action = payload['action']
-    if action == 'lab-power':
+    if action=='iso-job':
+        return dict(operation=payload['plan']['operation'],target=dict(node=payload['node'],filename=payload['filename']))
+    if action in ('lab-power','lab-maintenance'):
         plan = payload['plan']
         return dict(operation=plan['direction'], target=dict(name=plan['name']),
                     lab_run_id=payload['lab_run_id'], server_id=payload['server_id'],
                     targets=[{k:t[k] for k in ('node','vmid','name')} for t in plan['targets']
-                             if t['action'] != 'unchanged'])
+                             if t.get('action') != 'unchanged'])
     if action not in ('manage', 'lifecycle', 'simple'):
         return dict(target={k: payload[k] for k in ('node', 'vmid', 'source', 'name', 'filename') if k in payload})
     plan = payload.get('plan', {})
@@ -54,7 +59,7 @@ def public_fields(payload, status):
 
 def display_name(job):
     if job['action'] == 'lab-power' and job.get('operation'):
-        return 'Start lab' if job['operation'] == 'start' else 'Shut down lab'
+        return {'start':'Start lab','restart':'Restart lab','shutdown':'Shut down lab'}[job['operation']]
     operation = job['action'] if job['action'] == 'simple' else job.get('operation') or job['action']
     return LABELS.get(operation) or operation.replace('-', ' ').capitalize()
 

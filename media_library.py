@@ -10,6 +10,7 @@ import debian_build
 import management
 import media
 import operations
+import iso_downloads
 import rocky_build
 import ubuntu_build
 
@@ -31,6 +32,7 @@ def family(source, name):
 def inventory(node=None):
     client=operations.Proxmox()
     files=[]
+    destinations=[]
     warnings=[]
     try:
         nodes=[{'node':n['node'],'status':n['status']} for n in client.call('GET','nodes')]
@@ -46,6 +48,7 @@ def inventory(node=None):
             for store in stores:
                 if not store.get('active') or 'iso' not in store.get('content','').split(','): continue
                 storage=store['storage']
+                destinations.append(dict(storage=storage,available_bytes=store.get('avail')))
                 try:
                     volumes=client.call('GET',f'nodes/{node}/storage/{storage}/content',content='iso')
                 except (RequestException,RuntimeError):
@@ -75,7 +78,8 @@ def inventory(node=None):
             label=media.windows_iso_label(f['name'])
             return label.startswith('Windows Server'), label, f['location']=='proxmox'
         recommended['windows']=max(windows,key=preference)['id']
-    return dict(node=node,nodes=nodes,files=files,warnings=warnings,recommended=recommended)
+    return dict(node=node,nodes=nodes,files=files,warnings=warnings,recommended=recommended,
+                destinations=destinations,downloads=iso_downloads.choices())
 
 
 def inspect_windows(result, node, source, tools, ssh_ready):

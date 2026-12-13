@@ -9,6 +9,7 @@ from werkzeug.exceptions import Conflict
 import diagnostics
 import job_queue
 import lab_inspection
+import lab_membership
 import management
 import operations
 from vm_config import reviewed_target_identity, vm_path
@@ -17,11 +18,11 @@ from vm_config import reviewed_target_identity, vm_path
 DESIRED = {'start':'running', 'shutdown':'stopped'}
 
 
-def ordered_roles(run, direction):
-    if direction not in ('start', 'shutdown'):
-        raise ValueError('Choose start or shutdown for this lab.')
+def deployment_roles(run, *, cleaning=False):
     if run['status'] != 'succeeded':
         raise Conflict('Lab power controls require a successful deployment.')
+    if run.get('removed') and not cleaning:
+        raise Conflict('Machines have been removed from this deployment. Review remaining machines or rebuild from its definition.')
     keys, ids = set(), set()
     for role in run['machines']:
         if (role['mode'] not in ('create','existing') or role['key'] in keys or role['vmid'] in ids
@@ -32,6 +33,13 @@ def ordered_roles(run, direction):
     roles = run['machines']
     if not any(r['mode'] == 'create' for r in roles):
         raise Conflict('This deployment only used existing machines.')
+    return roles
+
+
+def ordered_roles(run, direction):
+    if direction not in ('start', 'shutdown', 'restart'):
+        raise ValueError('Choose start, shutdown or restart for this lab.')
+    roles = deployment_roles(run)
     return roles if direction == 'start' else roles[::-1]
 
 
@@ -54,17 +62,22 @@ def power_state(client, role):
     return state
 
 
-def check_target(client, resources, role, identity, direction):
+def verified_guest(client, resources, role, identity):
     match, live = lab_inspection.check_identity(client, resources, role, identity)
     if not live:
         raise Conflict(f"VM {role['vmid']} could not be verified ({match}). Check this deployment.")
     reason = lab_inspection.protected_reason(role, live.guest, live.config, set())
     if reason:
         raise Conflict(f"VM {role['vmid']} is {reason}. Check its name, template, lock and protection settings.")
-    state = power_state(client, role)
+    return live.config, power_state(client, role)
+
+
+def check_target(client, resources, role, identity, direction):
+    config, state = verified_guest(client, resources, role, identity)
+    skip = state == ('stopped' if direction=='restart' else DESIRED[direction])
     return dict(key=role['key'], node=role['node'], vmid=role['vmid'], name=role['name'], job_id=role['job_id'],
-                identity=reviewed_target_identity(live.config), status=state,
-                action='unchanged' if state == DESIRED[direction] else direction)
+                identity=reviewed_target_identity(config), status=state,
+                action='unchanged' if skip else direction)
 
 
 def checked_targets(client, roles, identities, direction):
@@ -81,7 +94,7 @@ def check_idle(con, manager, targets):
 
 def review(manager, run, direction):
     roles = ordered_roles(run, direction)
-    identities = lab_inspection.recorded_identities(manager, run, roles)
+    identities = lab_membership.recorded_identities(manager, run, roles)
     with power_session() as client:
         targets = checked_targets(client, roles, identities, direction)
     by_key = {t['key']:t for t in targets}
@@ -135,10 +148,23 @@ def confirm(manager, run, data):
     return job
 
 
+def change_state(client, role, direction, log):
+    label = f"{role['name']} (VM {role['vmid']})"
+    log(f'Requesting {direction} for {label}.')
+    params = {'timeout':120, 'forceStop':0} if direction == 'shutdown' else {}
+    upid = client.call('POST', vm_path(role)+'/status/'+direction, **params)
+    if not operations.is_task_id(upid):
+        raise Conflict(f'No task ID was returned for {label}. Inspect Proxmox before trying again.')
+    client.wait(role['node'], upid, log)
+    if power_state(client, role) != DESIRED[direction]:
+        raise Conflict(f'{label} did not reach the requested state. Check the lab before continuing.')
+    log(f'{label} is {DESIRED[direction]}.')
+
+
 def execute(manager, run, plan, log):
     direction = plan['direction']
     roles = [role for role in ordered_roles(run, direction) if role['mode'] == 'create']
-    identities = lab_inspection.recorded_identities(manager, run, roles)
+    identities = lab_membership.recorded_identities(manager, run, roles)
     with power_session() as client:
         # A changed late role must block even the first action. Recheck each subsequent
         # guest again just before its turn, since an earlier task can take minutes.
@@ -153,12 +179,13 @@ def execute(manager, run, plan, log):
             if target['action'] == 'unchanged':
                 log(f"{label} is already {target['status']}. Skipped.")
                 continue
-            log(f'Requesting {direction} for {label}.')
-            params = {'timeout':120, 'forceStop':0} if direction == 'shutdown' else {}
-            upid = client.call('POST', vm_path(role)+'/status/'+direction, **params)
-            if not operations.is_task_id(upid):
-                raise Conflict(f'No task ID was returned for {label}. Inspect Proxmox before trying again.')
-            client.wait(role['node'], upid, log)
-            if power_state(client, role) != DESIRED[direction]:
-                raise Conflict(f'{label} did not reach the requested state. Check the lab before continuing.')
-            log(f'{label} is {DESIRED[direction]}.')
+            change_state(client, role, 'shutdown' if direction=='restart' else direction, log)
+        if direction=='restart':
+            # Do not start a guest which was stopped before this job.
+            for role, target in zip(reversed(roles),reversed(plan['targets'])):
+                if target['action']=='unchanged':
+                    continue
+                current=check_target(client,client.resources(),role,identities[role['key']],'start')
+                if current!=dict(target,status='stopped',action='start'):
+                    raise Conflict(f"VM {role['vmid']} changed after shutdown. Review before starting it.")
+                change_state(client, role, 'start', log)

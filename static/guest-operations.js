@@ -150,7 +150,7 @@ function targetSummary(guests) {
 
 function reviewGuestOperation(plan, back, oneOffSource='') {
   const tasks = plan.tasks || [];
-  const label = {tasks:tasks.length > 1 ? 'Run scripts' : 'Run script',start:'Power on',shutdown:'Shut down'}[plan.operation];
+  const label = {tasks:tasks.length > 1 ? 'Run scripts' : 'Run script',start:'Power on',shutdown:'Shut down',restart:'Restart'}[plan.operation];
   const steps = tasks.map((task,i) => {
     const settings = Object.entries(task.params || {}), source = task.source || (i === 0 ? oneOffSource : '');
     return '<li><strong>' + esc(task.name) + '</strong>' + (settings.length ? '<dl class="review-grid">' +
@@ -160,6 +160,7 @@ function reviewGuestOperation(plan, back, oneOffSource='') {
   const fields = (steps ? '<h3>Script order</h3><ol class="reviewed-scripts">' + steps + '</ol>' : '') +
     '<h3>Target machines</h3><ul class="run-targets">'+plan.targets.map(t=>'<li><strong>'+esc(t.name||'VM '+t.vmid)+'</strong> · '+esc(machineKey(t))+
       (t.guest_host?'<small>'+esc(t.credential_name)+' · '+esc(t.guest_host)+' · '+esc(t.platform==='windows'?'WinRM':'SSH')+'</small>':'')+'</li>').join('')+'</ul>'+
+    (plan.operation==='restart'?'<p>The VM will shut down gracefully and start again. Pending hardware changes may take effect.</p>':'')+
     (plan.dangerous?wc('risk_confirmed','I have reviewed and trust the selected scripts on these machines.'):'');
   mgDialog('Review '+(steps?'script run':label.toLowerCase()),fields,async values=>{
     if(plan.dangerous&&!values.risk_confirmed)throw Error('Confirm that you trust these scripts before running them.');
@@ -171,8 +172,8 @@ function reviewGuestOperation(plan, back, oneOffSource='') {
 }
 
 async function openPowerRun(operation,guests) {
-  if(!['start','shutdown'].includes(operation))throw Error('Choose a power operation.');
-  const label=operation==='start'?'Power on':'Graceful shutdown';
+  if(!['start','shutdown','restart'].includes(operation))throw Error('Choose a power operation.');
+  const label={start:'Power on',shutdown:'Graceful shutdown',restart:'Restart'}[operation];
   if(!guests.length)return chooseRunTargets(label, selected=>openPowerRun(operation,selected));
   const wrong=guests.find(g=>g.status!==(operation==='start'?'stopped':'running'));
   if(wrong)throw Error((wrong.name||machineKey(wrong))+' is '+wrong.status+'. Select '+(operation==='start'?'stopped':'running')+' machines for this action.');

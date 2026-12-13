@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VM console · Proxmate</title>
+  <link rel="icon" href="/static/proxmate.svg">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/editor-assets/icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/static/remote.css">
+  <script src="/static/theme.js"></script>
+  <script type="module" src="/static/editor-assets/console.js"></script>
+</head>
+<body class="console">
+<header>
+  <span class="brand-mark" aria-hidden="true"></span>
+  <div class="guest"><strong id="name">VM console</strong><small id="state" role="status">Checking session…</small></div>
+  <div id="tools" hidden>
+    <button id="control"><i class="bi bi-eye"></i><span>Take control</span></button>
+    <button id="keys" title="Send keys" aria-label="Send keys" aria-expanded="false" aria-controls="shortcuts"><i class="bi bi-keyboard"></i><span>Send keys</span></button>
+    <button id="size" title="Actual size" aria-label="Actual size"><i class="bi bi-aspect-ratio"></i><span>Actual size</span></button>
+    <button id="full" title="Full screen" aria-label="Full screen"><i class="bi bi-fullscreen"></i><span>Full screen</span></button>
+    <button id="end" title="Disconnect" aria-label="Disconnect"><i class="bi bi-power"></i><span>Disconnect</span></button>
+  </div>
+</header>
+<div id="shortcuts" role="group" aria-label="Send keys to VM" hidden>
+  <button id="cad">Ctrl+Alt+Del</button>
+</div>
+<main>
+  <form>
+    <svg aria-hidden="true" width="54" height="54" fill="none"><use href="/static/workspace-art.svg#machines"></use></svg>
+    <h1>Opening console</h1>
+    <p id="message" role="status">Checking this machine in Proxmate…</p>
+    <button class="primary" id="start" hidden>Reconnect</button>
+    <a href="/#machines" id="back">Back to Inventory</a>
+  </form>
+  <div id="screen" role="application" aria-label="VM display" hidden></div>
+</main>
+</body>
+</html>

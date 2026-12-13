@@ -71,7 +71,7 @@ function lifecycleRender(){
 }
 function lcArchives(){return Object.entries(state?.details||{}).flatMap(([node,d])=>(d.backups||[]).filter(a=>/:backup\/(vzdump-qemu-|vm\/)/.test(a.volid)).map(a=>({...a,node})));}
 function lcNodeOptions(){return (state?.nodes||[]).filter(n=>n.status==='online').map(n=>[n.node,n.node]);}
-function lcStorage(node){return (state?.details[node]?.storage||[]).filter(s=>s.active&&s.content.split(',').includes('images')).map(s=>[s.storage,s.storage]);}
+function lcStorage(node,detail=state?.details?.[node]){return (detail?.storage||[]).filter(s=>s.active&&s.content.split(',').includes('images')).map(s=>[s.storage,s.storage]);}
 function lcConfirm(plan){
   let html=`<h3>${esc(plan.operation)}</h3>`;
   if(plan.vmid)html+=`<p>Destination: <strong>${esc(plan.node)}:${plan.vmid}</strong> / ${esc(plan.name||plan.label||'')}</p>`;
@@ -83,9 +83,10 @@ function lcConfirm(plan){
   mgDialog('Review lifecycle plan',html,async d=>{await api('lifecycle/run',{plan_id:plan.id,confirmed:d.confirmed,risk_confirmed:!!d.risk_confirmed});$('#manage-dialog').close();view='jobs';await refresh();notice('Lifecycle operation queued. Follow its report in Activity.')},'Run reviewed plan');
 }
 async function lcReview(payload){lcConfirm(await api('lifecycle/plan',payload));}
-function lcRestore(archive,version=null,clone=false){
+function lcRestore(archive,version=null,clone=false,options){
   const node=version?.node||archive.node;
-  mgDialog(version?(clone?'Clone template version':'Test template on a disconnected clone'):'Restore backup into a new VM','<div class="form-grid">'+wf('vmid','Unused destination VM ID',state?.next_id||9000,'number','required min="100"')+wf('name','Destination name',(clone?'clone-':'restore-test-')+(state?.next_id||9000),'text','required')+ws('storage','Destination disk storage',lcStorage(node))+(version&&!clone?'<p class="wide">A full clone will be disconnected, boot-tested through the guest agent, gracefully shut down and retained. This does not verify application/data correctness.</p>':wc('disconnected','Disconnect all network interfaces before any test boot',!clone)+wc('boot_test','Boot-test through guest agent, gracefully shut down, and retain the copy',false))+wf('timeout','Guest-agent wait timeout (seconds)',300,'number','required min="30" max="1800"')+'</div>',d=>lcReview({...d,node,operation:version?(clone?'version-clone':'template-test'):'backup-restore',archive:archive?.volid,version_id:version?.id,...(version&&!clone?{boot_test:true,disconnected:true}:{})}),'Review restore');
+  const nextId=options?.next_id||state?.next_id||9000;
+  mgDialog(version?(clone?'Clone template version':'Test template on a disconnected clone'):'Restore backup into a new VM','<div class="form-grid">'+wf('vmid','Unused destination VM ID',nextId,'number','required min="100"')+wf('name','Destination name',(clone?'clone-':'restore-test-')+(nextId),'text','required')+ws('storage','Destination disk storage',lcStorage(node,options))+(version&&!clone?'<p class="wide">A full clone will be disconnected, boot-tested through the guest agent, gracefully shut down and retained. This does not verify application/data correctness.</p>':wc('disconnected','Disconnect all network interfaces before any test boot',!clone)+wc('boot_test','Boot-test through guest agent, gracefully shut down, and retain the copy',false))+wf('timeout','Guest-agent wait timeout (seconds)',300,'number','required min="30" max="1800"')+'</div>',d=>lcReview({...d,node,operation:version?(clone?'version-clone':'template-test'):'backup-restore',archive:archive?.volid,version_id:version?.id,...(version&&!clone?{boot_test:true,disconnected:true}:{})}),'Review restore');
 }
 function lcRetention(){
   mgDialog('Review backup retention','<div class="form-grid">'+ws('node','Backup node',lcNodeOptions())+wf('backup_storage','Backup storage ID','local','text','required')+wf('source_vmid','Original VM ID',201,'number','required min="100"')+wf('keep','Always retain at least the newest count',3,'number','required min="1"')+wf('older_than_days','Only delete archives older than days',30,'number','required min="1"')+'<p class="wide">Protected archives are always retained. The next step lists exact deletion candidates; nothing is deleted during review.</p></div>',d=>lcReview({...d,operation:'backup-retention'}),'Find candidates');

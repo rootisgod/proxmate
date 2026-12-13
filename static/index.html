@@ -16,6 +16,8 @@
   <link rel="stylesheet" href="/static/media-workspace.css" nonce="{{ style_nonce }}">
   <link rel="stylesheet" href="/static/settings-workspace.css" nonce="{{ style_nonce }}">
   <link rel="stylesheet" href="/static/inventory.css" nonce="{{ style_nonce }}">
+  <link rel="stylesheet" href="/static/machine-workspace.css" nonce="{{ style_nonce }}">
+  <link rel="stylesheet" href="/static/lab-insights.css" nonce="{{ style_nonce }}">
   <script defer src="/static/notifications.js"></script>
   <script defer src="/static/app.js"></script>
   <script defer src="/static/activity.js"></script>
@@ -36,11 +38,18 @@
   <script defer src="/static/labs.js"></script>
   <script defer src="/static/lab-install.js"></script>
   <script defer src="/static/lab-power.js"></script>
+  <script defer src="/static/lab-maintenance.js"></script>
   <script defer src="/static/lab-designer.js"></script>
   <script defer src="/static/domain-lab.js"></script>
   <script defer src="/static/guest-operations.js"></script>
   <script defer src="/static/media-workspace.js"></script>
+  <script defer src="/static/iso-actions.js"></script>
   <script defer src="/static/machine.js"></script>
+  <script defer src="/static/machine-workspace.js"></script>
+  <script defer src="/static/network-map.js"></script>
+  <script defer src="/static/lab-insights.js"></script>
+  <script defer src="/static/machine-actions.js"></script>
+  <script defer src="/static/performance.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#content">Skip to workspace</a>
@@ -50,6 +59,8 @@
   <nav id="workspace-nav" aria-label="Workspace">
     <div class="nav-section" role="group" aria-label="Workspace"><span class="nav-section-label" aria-hidden="true">Workspace</span>
       <button data-view="machines"><span class="bi bi-hdd-stack" aria-hidden="true"></span>Inventory</button>
+      <button data-view="topology"><span class="bi bi-diagram-2" aria-hidden="true"></span>Network map</button>
+      <button data-view="health"><span class="bi bi-heart-pulse" aria-hidden="true"></span>Health</button>
       <button data-view="jobs"><span class="bi bi-activity" aria-hidden="true"></span>Activity</button>
     </div>
     <div class="nav-section" role="group" aria-label="Provisioning"><span class="nav-section-label" aria-hidden="true">Provisioning</span>
