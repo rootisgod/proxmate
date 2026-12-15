@@ -9,11 +9,15 @@ from werkzeug.exceptions import NotFound
 
 import diagnostics
 import guest_review
+import lab_checks
 import lab_domain
 import lab_inspection
 import lab_maintenance
+import lab_office
 import lab_pack
 import lab_power
+import lab_readiness
+import lab_values
 import management
 import operations
 
@@ -90,18 +94,23 @@ class LabRuns:
         return guest_review.prepare(self.manager, [target], selections, login, lab_existing=True)
 
     def review(self, data):
-        fields(data, ('pack_id', 'bindings', 'secrets'), 'lab review')
+        fields(data, ('pack_id', 'bindings', 'secrets', 'values', 'baseline'), 'lab review')
         pack_id = management.word(data.get('pack_id'), 'imported lab ID')
         pack = self.manager.get('lab-packs', pack_id)
         server_id = operations.connection_provider.current()['id']
         if pack['server_id'] != server_id:
             raise ValueError('Import the pack for the selected server.')
-        manifest = pack['manifest']
+        manifest, values = lab_values.apply(pack['manifest'], data.get('values', {}))
         machines = manifest['machines']
+        office = lab_office.layout(machines)
         bindings = fields(data.get('bindings', {}), machines, 'machine mappings')
         secrets = fields(data.get('secrets', {}), machines, 'machine logins')
         inventory = None
         ident = uuid.uuid4().hex
+        capture = data.get('baseline',False)
+        if type(capture) is not bool or capture and not all(lab_checks.working(m) for m in machines.values()):
+            raise ValueError('A clean reset point requires a lab of new working VMs only.')
+        baseline = dict(checkpoint_id=uuid.uuid4().hex,snapshot='clean-'+ident[:12]) if capture else None
         reviews, summaries, configs = [], [], []
         existing_ids = set()
         for key in lab_pack.ordered_vms(manifest, stored_order=pack.get('order')):
@@ -110,6 +119,7 @@ class LabRuns:
             try:
                 if not isinstance(login, dict): raise ValueError('Supply guest login fields as an object.')
                 selections = lab_pack.resolve_tasks(machine, manifest, pack['scripts'], login.get('inputs', {}))
+                lab_values.bind(selections, ident, key)
                 binding = bindings.get(key,{})
                 after = machine.get('after', [])
                 if machine['source']['kind']=='existing':
@@ -122,12 +132,16 @@ class LabRuns:
                     reviews.append(dict(key=key, after=after, mode=mode, **work))
                 else:
                     mode='create'
-                    dns = {}
+                    details = {}
+                    if key in (office.get(lab_office.SHARES), office.get(lab_office.SITE)):
+                        if not isinstance(binding, dict) or binding.get('dns_from', office[lab_office.DIRECTORY]) != office[lab_office.DIRECTORY]:
+                            raise ValueError('Use the practice company controller for DNS.')
+                        binding = dict(binding, dns_from=office[lab_office.DIRECTORY])
                     if isinstance(binding, dict) and 'dns_from' in binding:
                         binding = dict(binding)
                         source = binding.pop('dns_from')
                         lab_domain.bind_dns(machines, key, source, selections, ident)
-                        dns = {'dns_from': source}
+                        details = {'dns_from': source}
                     draft = machine_draft(key, machine, binding, login)
                     if inventory is None: inventory=operations.inventory(include_backups=False)
                     plan, summary = self.simple.review_build(draft,selections=selections,inventory=inventory,other_configs=configs)
@@ -136,25 +150,33 @@ class LabRuns:
                         raise ValueError('The selected Windows edition must match the pack edition: ' + edition)
                     cfg, = plan['configs']
                     configs.append(cfg)
-                    reviews.append(dict(key=key, after=after, mode=mode, build=plan, **dns))
-                    summary.update(dns)
+                    details.update(lab_checks.reviewed(machine,selections,capture))
+                    if capture:
+                        plan['capture_baseline']=True
+                    reviews.append(dict(key=key, after=after, mode=mode, build=plan, **details))
+                    summary.update(details)
                     summary['source'] = dict(kind=machine['source']['kind'],
                                              value=cfg.get('template', {}).get('source', plan['source']))
                     summary['iso_storage'] = cfg.get('iso_storage') or cfg['bootstrap'].get('seed_storage')
                 summaries.append(dict(key=key, after=after, mode=mode, plan=summary))
             except ValueError as exc:
                 raise ValueError(key + ': ' + str(exc)) from None
+        lab_office.bind(office, reviews)
         if any(cfg['vmid'] in existing_ids for cfg in configs):
             raise ValueError('An existing target occupied a proposed new VM ID. Review the lab again.')
         dangerous = any(row['plan']['dangerous'] for row in summaries)
         plan = dict(operation='lab-build', name=manifest['name'], server_id=server_id, pack_id=pack_id,
                     machines=reviews, dangerous=dangerous, existing=bool(existing_ids))
+        if baseline:
+            plan['baseline']=baseline
         with self.manager.db() as con:
             con.execute('INSERT INTO plans VALUES (?,?,?)', (ident, time.time(), self.manager.encode(plan)))
-        return dict(id=ident, name=manifest['name'], machines=summaries, dangerous=dangerous, existing=bool(existing_ids))
+        return dict(id=ident, name=manifest['name'], machines=summaries, dangerous=dangerous, existing=bool(existing_ids),
+                    **({'baseline':baseline} if baseline else {}),
+                    **({'values':values} if values else {}))
 
     def confirm(self, data):
-        fields(data, ('plan_id', 'confirmed', 'risk_confirmed','existing_confirmed'), 'lab confirmation')
+        fields(data, ('plan_id', 'confirmed', 'risk_confirmed','existing_confirmed','baseline_confirmed'), 'lab confirmation')
         ident = management.word(data.get('plan_id'), 'reviewed lab ID')
         if data.get('confirmed') is not True:
             raise ValueError('Confirm the reviewed machines, source mappings, software and licensing.')
@@ -169,6 +191,8 @@ class LabRuns:
                 raise ValueError('Confirm the reviewed sensitive settings or trusted scripts.')
             if plan.get('existing') and data.get('existing_confirmed') is not True:
                 raise ValueError('Confirm that the listed tasks will change the selected existing machines.')
+            if plan.get('baseline') and data.get('baseline_confirmed') is not True:
+                raise ValueError('Approve the initial checkpoint, Windows answer ISO removal and lab restart.')
             if saved:
                 return self.status(con, plan)
             jobs = {}
@@ -188,10 +212,13 @@ class LabRuns:
                 con.executemany('INSERT INTO job_dependencies VALUES (?,?)',
                                 [(job['id'], jobs[p]) for p in row['after']])
                 machines.append(dict(key=key, mode=mode, after=row['after'], name=cfg['name'], node=cfg['node'],
-                                     **({'dns_from': row['dns_from']} if 'dns_from' in row else {}),
+                                     **{k:row[k] for k in ('dns_from','checks','platform','expected_domain') if k in row},
                                      vmid=cfg['vmid'], job_id=job['id'], url=job['url']))
             run = dict(id=ident, server_id=server_id, pack_id=plan['pack_id'], name=plan['name'],
                        dangerous=plan['dangerous'], existing=plan.get('existing', False), created=time.time(), machines=machines)
+            if plan.get('baseline'):
+                run['baseline']=plan['baseline']
+            lab_readiness.after_builds(self.manager,con,run)
             con.execute("INSERT INTO records VALUES ('lab-runs',?,?)", (ident, self.manager.encode(run)))
             result = self.status(con, run)
         for row in machines:
@@ -199,11 +226,10 @@ class LabRuns:
                               action='manage' if row['mode']=='existing' else 'simple')
         return result
 
-    @staticmethod
-    def status(con, run):
+    def status(self, con, run):
         machines = []
         states = {}
-        jobs = {r['id']:r for r in con.execute("""SELECT j.id,j.status,
+        jobs = {r['id']:r for r in con.execute("""SELECT j.id,j.status,j.action,j.created,j.updated,
                     EXISTS(SELECT 1 FROM records WHERE kind='builds' AND id=j.id) AS owned
                 FROM lab_jobs l JOIN jobs j ON l.job_id=j.id WHERE l.run_id=?""", (run['id'],))}
         for row in run['machines']:
@@ -220,7 +246,7 @@ class LabRuns:
             if candidate in observed:
                 status = 'queued' if candidate == 'pending' else candidate
                 break
-        return dict(run, machines=machines, status=status)
+        return dict(run, machines=machines, status=status, **lab_readiness.latest(self.manager,con,run,jobs.values()))
 
     def history(self, ident=None):
         server_id = operations.connection_provider.current()['id']
@@ -318,6 +344,16 @@ def register(app, manager, simple):
     @app.get('/api/simple/labs/runs/<ident>/maintenance')
     def lab_maintenance_state(ident):
         return jsonify(lab_maintenance.state(manager,labs.deployment(ident)))
+
+    @app.post('/api/simple/labs/runs/<ident>/readiness/plan')
+    def lab_readiness_plan(ident):
+        fields(request.get_json(), (), 'lab checks')
+        return jsonify(lab_readiness.review(manager,labs.deployment(ident)))
+
+    @app.post('/api/simple/labs/runs/<ident>/readiness/run')
+    def lab_readiness_run(ident):
+        data=fields(request.get_json(),('plan_id','confirmed'),'lab check confirmation')
+        return jsonify(lab_readiness.confirm(manager,labs.deployment(ident),data)),202
 
     @app.post('/api/simple/labs/runs/<ident>/maintenance/plan')
     def lab_maintenance_plan(ident):

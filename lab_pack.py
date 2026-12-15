@@ -11,6 +11,9 @@ import zlib
 import yaml
 from yaml.events import AliasEvent
 
+import lab_checks
+import lab_office
+import lab_values
 from guest_tasks import BUILTINS, input_type_schema, script_parameters, validate_input
 from script_library import check_script
 from windows_setup import OPTIONS as WINDOWS_SETTINGS
@@ -26,14 +29,16 @@ EXTENSIONS = {'yml': 'ansible', 'yaml': 'ansible', 'sh': 'shell', 'ps1': 'powers
 TASK_PATH = re.compile(r'tasks/[A-Za-z0-9][A-Za-z0-9_.-]{0,75}\.(yml|yaml|ps1|sh)')
 MACHINE_NAME = re.compile(r'[A-Za-z][A-Za-z0-9-]{0,14}')
 INPUT_REF = re.compile(r'{{\s*proxmate_inputs\.([a-z][a-z0-9_]{0,39})\s*}}')
-SECRET_FIELD = re.compile(r'password|passphrase|private_key|api_key|secret|credential|token', re.I)
+SECRET_FIELD = lab_values.SECRET_FIELD
 # A change to the meaning or inputs of a published reference needs a new version.
 PUBLISHED_V1 = frozenset({
     'windows-domain-controller', 'windows-domain-member', 'install-chocolatey', 'chocolatey-package', 'windows-feature',
     'enable-rdp', 'disable-firewall', 'enable-firewall', 'windows-manual-updates', 'windows-updates',
     'linux-package', 'linux-updates', 'linux-service', 'windows-service',
+    *lab_office.CATALOG,
 })
 BUILTIN_V1 = {item['id']: item for item in BUILTINS if item['id'] in PUBLISHED_V1}
+BUILTIN_V1.update(lab_office.CATALOG)
 
 
 class _PackLoader(yaml.SafeLoader):
@@ -313,6 +318,9 @@ def _selections(machine, manifest, scripts, secrets, checked=None):
                 if value['prompt'] not in secrets:
                     raise ValueError('Supply the destination secret for prompt ' + value['prompt'] + '.')
                 value = secrets[value['prompt']]
+            elif isinstance(value, dict):
+                lab_values.validate(key, value, spec, bundled='file' in task)
+                continue
             elif spec.get('type') == 'boolean' and type(value) is bool:
                 value = 'true' if value else 'false'
             validate_input(key, value, spec)
@@ -358,8 +366,9 @@ def _validate(manifest, scripts):
         if not isinstance(name, str) or not MACHINE_NAME.fullmatch(name) or name.endswith('-') or name.lower() in names:
             raise ValueError('Choose unique machine names of up to 15 letters, numbers or hyphens, beginning with a letter.')
         names.add(name.lower())
-        _fields(machine, {'os', 'source', 'after', 'settings', 'tasks'}, 'machine')
+        _fields(machine, {'os', 'source', 'after', 'settings', 'tasks', 'checks'}, 'machine')
         validate_machine_settings(machine, version)
+        lab_checks.validate(machine)
         selections = _selections(machine, manifest, scripts, secrets=None, checked=checked)
         selected_bytes += sum(len(step['item'].get('body', '').encode()) for step in selections)
         if selected_bytes > MAX_SELECTED_BYTES:
@@ -367,6 +376,8 @@ def _validate(manifest, scripts):
     if set(scripts) != checked:
         raise ValueError('Every bundled script must be selected by a machine.')
     ordered_vms(manifest)
+    lab_values.definitions(machines)
+    lab_office.layout(machines)
 
 
 def read_pack(data):

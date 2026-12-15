@@ -374,7 +374,7 @@ function buildReview(p,windows,withConfirmation=true){
   const first=p.machines[0];
   const machine=m=>esc(m.name)+' · VM '+esc(m.vmid);
   const tasks=p.tasks.map(t=>{
-    const values=Object.values(t.params||{}).join(', ');
+    const values=Object.values(t.params||{}).map(taskValueText).join(', ');
     return '<li>'+esc(t.name)+(values?' <span class="review-values">· '+esc(values)+'</span>':'')+'</li>';
   }).join('');
   const risks=p.tasks.filter(t=>t.dangerous).map(t=>t.name);

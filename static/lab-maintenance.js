@@ -1,6 +1,6 @@
 /* Keep lab actions scoped to one recorded deployment and one frozen review. */
 const labActionText={
-  checkpoint:'Save checkpoint','restore-checkpoint':'Restore checkpoint','delete-checkpoint':'Delete checkpoint',
+  'reset-lab':'Reset lab',checkpoint:'Save checkpoint','restore-checkpoint':'Restore checkpoint','delete-checkpoint':'Delete checkpoint',
   'auto-shutdown':'Schedule shutdown','expire-lab':'Schedule expiry','delete-lab':'Delete lab machines'
 };
 const labMaintenancePath=run=>'simple/labs/runs/'+encodeURIComponent(run.id)+'/maintenance';
@@ -94,9 +94,10 @@ async function labTools(run,notice=''){
       const row=document.createElement('div');
       row.className='lab-saved-point';
       row.innerHTML='<div><strong>'+esc(point.snapshot)+'</strong><p>'+esc(labWhen(point.created))+
-        (point.description?' · '+esc(point.description):'')+'</p></div><button type="button" data-restore-point>Restore…</button>'+
+        (point.description?' · '+esc(point.description):'')+'</p></div><button type="button" data-reset-point>Reset lab…</button><button type="button" data-restore-point>Restore offline…</button>'+
         '<button type="button" data-delete-point>Delete…</button>';
       row.querySelector('[data-restore-point]').onclick=()=>reviewLabMaintenance(run,{operation:'restore-checkpoint',checkpoint_id:point.id});
+      row.querySelector('[data-reset-point]').onclick=()=>reviewLabMaintenance(run,{operation:'reset-lab',checkpoint_id:point.id});
       row.querySelector('[data-delete-point]').onclick=()=>reviewLabMaintenance(run,{operation:'delete-checkpoint',checkpoint_id:point.id});
       points.append(row);
     }
@@ -153,13 +154,14 @@ function newLabTimer(run){
 function labMaintenanceSummary(plan){
   const action=plan.operation;
   const labels={
-    checkpoint:'Save checkpoint','restore-checkpoint':'Restore while off','delete-checkpoint':'Remove snapshot',
+    'reset-lab':'Restore and start',checkpoint:'Save checkpoint','restore-checkpoint':'Restore while off','delete-checkpoint':'Remove snapshot',
     'delete-lab':'Permanently delete','expire-lab':'Shut down and delete','auto-shutdown':'Shut down if running',
     existing:'Existing VM · untouched',removed:'Already removed'
   };
   const text={
     checkpoint:'Running VMs shut down in reverse dependency order. Once all are off, Proxmate snapshots each disk and configuration, then restarts the VMs that were running. Memory is excluded.',
     'restore-checkpoint':'Reverts every listed VM’s disks and configuration. Newer changes will be lost. Machines stay off. Check domain controllers, replication partners and time before bringing the lab back online.',
+    'reset-lab':'Shuts down the lab in reverse order and discards changes since this checkpoint, including changes to disks and configuration. After every restore succeeds, all restored VMs start in dependency order, including VMs that were off. Verify logins and domain health afterwards. Existing VMs stay untouched.',
     'delete-checkpoint':'Removes these snapshots from storage. The VMs keep their current state and the checkpoint can no longer be restored.',
     'delete-lab':'Permanently removes the listed machines, including their disks and snapshots. The definition, shared credentials and backups stay available.',
     'expire-lab':'At expiry, Proxmate gracefully shuts down the listed VMs and permanently removes them, their disks and their snapshots. Changed machines block removal. Saved credentials and backups are retained.',

@@ -14,7 +14,7 @@ The process editor takes inspiration from the visible ordering and reusable step
 | Script library | Find a compatible script, inspect source and inputs, create a script or edit a saved one | A validated library entry available to builds, runs and labs |
 | Run scripts | Choose existing targets and supply the missing guest logins, select scripts or paste a one-off | Review the actual targets and ordered steps, then run |
 | Guest updates | List recent results, select running VMs with verified logins and review an update check or install | Queue once for the exact VM identities, retain requested snapshots and allow restarts only by choice |
-| Labs | Define machine roles, copy a saved build or machine settings, select steps, order dependencies and inspect saved packs | Save, import or export a definition, then separately map and review a deployment. Check machines on demand or review startup and graceful shutdown for successful deployments |
+| Labs | Define machine roles, ordered steps, shared public values, direct predecessor links and optional checks | Save or import a definition, then map and review a deployment. Approve any initial checkpoint separately. Inspect results, recheck or review power, reset and cleanup on a specific deployment |
 | ISO library | Discover node and mounted ISO files, identify missing installers and check an individual candidate | Hand a checked source, its node and optional guest tools to Create machine |
 | Activity | Search retained jobs, check the complete queue and investigate failed, interrupted or blocked roles | Inspect the log or deployment, or review recovery for that job |
 | Credentials and Server settings | Manage guest logins and the connection to the hypervisor | Explicitly save the selected settings |

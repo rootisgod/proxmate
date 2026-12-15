@@ -130,6 +130,58 @@ def test_lab_restart_tracks_only_previously_running_machines(room):
     assert d.statuses[203]['status']=='stopped'
 
 
+def test_reset_verifies_then_stops_restores_and_starts_created_vms_only(room):
+    d=room
+    ident=checkpoint(d)
+    d.writes.clear()
+    d.waits.clear()
+    running(d,202,204)
+    p=review(d,'reset-lab',checkpoint_id=ident)
+    assert p['snapshot']=='clean' and p['dangerous'] and p['machines'][-1]['action']=='existing'
+    confirm(d,p,400,risk_confirmed=False)
+    confirm(d,p,400,confirmation='other')
+    assert not d.writes
+    job=confirm(d,p)
+    assert confirm(d,p)==job
+    result=finish(d,job,'succeeded')
+    assert result['operation']=='reset-lab'
+    assert d.writes==[(204,'shutdown'),(202,'shutdown'),(202,'restore'),(203,'restore'),(204,'restore'),
+                      (202,'start'),(203,'start'),(204,'start')]
+    assert all(s['status']=='running' for s in d.statuses.values())
+    assert confirm(d,p)==job and not d.app.run_next_job()
+    # A second reset resolves the guest generations proved by the first.
+    finish(d,confirm(d,review(d,'reset-lab',checkpoint_id=ident)),'succeeded')
+
+
+@pytest.mark.parametrize('case',['disk','after_review','swapped_snapshot','stale_power','stop','restore','wrong_uuid'])
+def test_reset_failure_never_starts_a_partial_lab(room,case):
+    d=room
+    ident=checkpoint(d)
+    running(d,202,203,204)
+    d.writes.clear()
+    d.waits.clear()
+    if case=='disk':
+        d.configs[204]['scsi1']='disks:vm-204-disk-1'
+        review(d,'reset-lab',409,checkpoint_id=ident)
+        assert not d.writes
+        return
+    job=confirm(d,review(d,'reset-lab',checkpoint_id=ident))
+    if case=='after_review': d.configs[202]['memory']=8192
+    if case=='swapped_snapshot': d.snapshots[202]['clean']['snaptime']+=5
+    if case=='stale_power': d.statuses[204]['status']='stopped'
+    if case=='stop': d.fail=204
+    if case=='wrong_uuid': d.changed_uuid=True
+    if case=='restore':
+        def fail_during_restore():
+            if d.writes[-1]==(202,'restore'): d.fail=203
+        d.after_task=fail_during_restore
+    finish(d,job,'failed')
+    assert all(action!='start' for _,action in d.writes)
+    if case in ('after_review','swapped_snapshot','stale_power'): assert not d.writes
+    if case=='stop': assert not any(action=='restore' for _,action in d.writes)
+    if case in ('restore','wrong_uuid'): assert d.writes[-1][1]=='restore'
+
+
 def test_lab_checkpoint_with_power_cycle_and_verified_generation_change(room):
     d=room
     running(d,202,204)

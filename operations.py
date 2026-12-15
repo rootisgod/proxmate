@@ -651,6 +651,8 @@ def execute_flow(d, log):
             guest['_answer_volume'] = upload_generated(p, d['node'], d['iso_storage'], path, log)
             log('Answer media: ' + guest['_answer_volume'])
     allocated=execute(guest, log)
+    if guest.get('_answer_volume') and isinstance(allocated,dict):
+        allocated['answer_volume']=guest['_answer_volume']
     log('Installer prepared, not installation verified. Open the console; Windows may require the DVD boot key or activation/account prompts. After installation shut down and use Finish setup to remove answer media.' if d['kind'] == 'windows' else 'Install Linux through the Proxmox console. ISO installs are interactive.')
     if d.get('purpose') == 'template': log('Template flow: finish installation, generalize the guest, shut it down, then use Convert to template. No automatic conversion has been performed.')
     return allocated

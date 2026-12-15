@@ -15,6 +15,9 @@ from vm_config import stable_identity, target, vm_path
 
 # Match the final diagnostic, never interpolate log data into a suggestion.
 _FAILURES = (
+    (('lab readiness checks failed',),
+     'lab-readiness', 'Some lab checks failed',
+     'Open the deployment, check the affected services and logins, then use Check again. A new check never takes a snapshot.'),
     (('guest ansible run failed',),
      'ansible', 'A guest script or its connection failed',
      'Test the saved login on the VM, then check the last named step, permissions and module requirements. Use Review remaining tasks when offered.'),

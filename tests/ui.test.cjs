@@ -40,7 +40,7 @@ test('manual lab tests link to real screens and save only local checkmarks',()=>
       assertWorkspaceLink(dashboard.window.document,link);
       assert.equal(link.target,'_blank');
     }
-    assert.equal(doc.querySelectorAll('.result input').length,8);
+    assert.equal(doc.querySelectorAll('.result input').length,10);
     assert.equal(doc.querySelectorAll('#edge input').length,10);
     const ids=[...doc.querySelectorAll('input')].map(box=>box.id);
     assert.equal(new Set(ids).size,ids.length);
@@ -1965,6 +1965,7 @@ async function fixture(initialServer={},startAtHome=false){
     else if(url==='/api/activity')return activityResponse([]);
     else if(url==='/api/simple/resources')value=[...resources,{type:'node',node:'pve',status:'online'}];
     else if(url==='/api/simple/recipes')value=[];
+    else if(url==='/api/simple/labs/features')value={tasks:[],checks:[{id:'login',label:'Guest sign-in',platform:'both',detail:'Verify guest access.'},{id:'web',label:'Website',platform:'both',detail:'Check HTTP.'}],service_prefix:'service:',max_checks:8};
     else if(url==='/api/lifecycle/state')value={families:[],versions:[],builds:[],policies:[],reports:[]};
     else if(url==='/api/lifecycle/plan')value={id:'recovery-plan',operation:'backup-restore',node:'pve',vmid:202,name:'restore-test',archive:'local:backup/vzdump-qemu-201-test.vma.zst',boot_test:true,disconnected:true,notes:[],dangerous:false};
     else if(url==='/api/lifecycle/run')value={id:'recovery-job'};
@@ -3766,6 +3767,233 @@ test('a checked installer is handed to the wizard on its exact node with its cho
     await w.eval('openSimpleMedia("windows","second","missing.iso")');
     assert.equal(doc.querySelector('#simple-dialog').open,false);
     assert.match(doc.querySelector('#notice').textContent,/no longer available/);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('lab designer preserves predecessor links, shared defaults, service checks and original steps on a copy',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const edit=(input,value)=>{input.value=value;input.dispatchEvent(new w.Event('input',{bubbles:true}))};
+  const shared={shared:'company',default:'Hilltop'};
+  const task={name:'Write service settings',parameters:{company:'Display name',host:'Server',addr:'Address'},
+    input_types:{company:{type:'company'}},params:{company:shared,host:{from:'db',field:'hostname'},addr:{from:'db',field:'ipv4'}},lab_linkable:true};
+  const pack={name:'Connect',id:'test',machines:[
+    {key:'db',os:'ubuntu',source:{kind:'cloud'},after:[],tasks:[{}],checks:['service:database','web'],
+      editable_tasks:[{name:'Start',parameters:{company:'Display name'},input_types:task.input_types,params:{company:shared}}]},
+    {key:'web',os:'ubuntu',source:{kind:'cloud'},after:['db'],tasks:[{}],editable_tasks:[task]}
+  ]};
+  let saved;
+  w.fetch=async(url,opts)=>{
+    if(url.endsWith('/labs/packs/test'))return {ok:true,json:async()=>pack};
+    if(url.endsWith('/labs/packs')&&opts.method==='POST'){
+      saved=JSON.parse(opts.body);return {ok:true,json:async()=>({name:saved.name,id:'copy'})};
+    }
+    return fetch(url,opts);
+  };
+  try{
+    await w.openLabDesigner('test');
+    const first=$('.design-machine'),second=$('.design-machine:nth-child(2)');
+    assert.doesNotMatch($('#lab-fields').textContent,/object Object/);
+    assert.equal(first.querySelector('.lab-check-options input[value=login]').disabled,true);
+    edit(first.querySelector('[data-task-input=company]'),'Day & Night');
+    assert.equal(second.querySelector('[data-task-input=company]').value,'Day & Night');
+    edit(first.querySelector('[name=key]'),'store');
+    await click('[data-choose-role="2"]');
+    const addr=second.querySelector('[data-task-input=addr]');
+    assert.equal(addr.disabled,true);
+    const mode=addr.closest('.lab-input').querySelector('[data-lab-mode]');
+    assert.equal(mode.value,'ipv4:store');
+    second.querySelector('[data-dependency]').click();
+    assert.equal(mode.validity.valid,false);
+    await click('#lab-next');
+    assert.equal(saved,undefined);
+    second.querySelector('[data-dependency]').click();
+    assert.equal(mode.validity.valid,true);
+    await click('#lab-next');
+    assert.deepEqual(saved.machines[0].checks,['service:database','web']);
+    assert.deepEqual(saved.machines[1].after,['store']);
+    assert.deepEqual(saved.machines[1].tasks,[{original:0,params:{company:{shared:'company',default:'Day & Night'},
+      host:{from:'store',field:'hostname'},addr:{from:'store',field:'ipv4'}}}]);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('one fresh join password applies only to opted-in members of the same new domain',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const domain={shared:'domain',default:'practice.test'};
+  const machine=(key,user,domain_name=domain)=>({key,os:'windows',source:{kind:'iso'},after:user?['dc01']:[],
+    dns_sources:user?['dc01']:[],secret_inputs:[{key:key+'_secret'}],
+    tasks:[{run:user?'windows-domain-member':'windows-domain-controller',version:1,with:{domain_name,
+      ...(user?{join_user:user,join_password:{prompt:key+'_secret'}}:{dsrm_password:{prompt:key+'_secret'}})}}]});
+  const pack={id:'office',name:'Office',values:{domain:domain.default,another:domain.default},scripts:{},machines:[
+    machine('dc01'),machine('files','LabJoin'),machine('web','LabJoin'),machine('desk','LabJoin'),
+    machine('other','OtherUser'),machine('training','LabJoin',{...domain,shared:'another'})
+  ]};
+  const posts=[];
+  w.fetch=async(url,opts={})=>{
+    if(url.endsWith('/labs/packs/office'))return {ok:true,json:async()=>pack};
+    if(url.endsWith('/labs/plan')){
+      posts.push(JSON.parse(opts.body));
+      return {ok:false,status:409,json:async()=>({error:'End of test'})};
+    }
+    return fetch(url,opts);
+  };
+  try{
+    await w.openSavedPack('office');await f.settle();
+    assert.equal(doc.querySelectorAll('[data-share-join]').length,1);
+    assert.equal($('[data-share-join]').checked,false);
+    assert.match($('.lab-join-group').textContent,/files, web, desk/);
+    assert.doesNotMatch($('.lab-join-group').textContent,/other|training/);
+    const prompt=key=>$('[data-prompt="'+key+'_secret"]');
+    const shared=()=> $('[data-join-password]');
+    await click('[data-share-join]');
+    assert.ok(!shared().disabled && shared().required);
+    for(const key of ['files','web','desk'])assert.ok(prompt(key).disabled);
+    for(const key of ['dc01','other','training'])assert.ok(!prompt(key).disabled);
+    shared().value='NeverCarryOver!1';
+    const dns=$('[data-machine-index="2"] [name=dns_from]');
+    const change=()=>dns.dispatchEvent(new w.Event('change',{bubbles:true}));
+    dns.value='';change();
+    assert.equal(shared().value,'');assert.ok(shared().disabled);
+    assert.equal(prompt('files').disabled,false);assert.equal($('.lab-join-group').hidden,true);
+    dns.value='dc01';change();
+    assert.equal($('[data-share-join]').checked,false);
+    const name=$('[data-machine-index="2"] [name=name]');
+    name.value='frontend';name.dispatchEvent(new w.Event('input',{bubbles:true}));
+    assert.match($('.lab-join-group').textContent,/files, frontend, desk/);
+    await click('[data-share-join]');
+    for(const row of doc.querySelectorAll('[data-machine-index]')){
+      row.querySelector('[name=password]').value='Guest-'+row.dataset.machineIndex+'!Example';
+    }
+    shared().value='UseForMembers!2';
+    for(const key of ['dc01','other','training'])prompt(key).value=key+'-independent!';
+    await click('#lab-next');
+    assert.equal(posts.length,1);
+    const sent=posts[0];
+    assert.deepEqual(sent.values,pack.values);
+    assert.doesNotMatch(JSON.stringify(sent.bindings),/UseForMembers/);
+    for(const [i,m] of pack.machines.entries()){
+      const value=sent.secrets[m.key];
+      assert.equal(value.password,'Guest-'+i+'!Example');
+      assert.deepEqual(value.inputs,{[m.key+'_secret']:i>=1 && i<=3?'UseForMembers!2':m.key+'-independent!'});
+    }
+    await click('[data-share-join]');
+    assert.equal(shared().value,'');assert.equal(prompt('files').value,'');
+    assert.equal(prompt('dc01').value,'dc01-independent!');
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('shared lab setup asks once, preserves public choices on Back and requires separate baseline consent',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const pack={id:'site',name:'Website',values:{team:'North'},scripts:{},machines:[
+    {key:'site',os:'ubuntu',after:[],source:{kind:'cloud'},secret_inputs:[],checks:['web'],
+     tasks:[{run:'linux-package',with:{package:{shared:'team',default:'North'}},version:1}]}
+  ]};
+  const requests=[];
+  w.fetch=async(url,opts)=>{
+    if(url.endsWith('/labs/packs/site'))return {ok:true,json:async()=>pack};
+    if(url.endsWith('/labs/plan')){
+      const request=JSON.parse(opts.body);requests.push(request);
+      return {ok:true,json:async()=>({name:pack.name,id:'plan',values:request.values,baseline:{snapshot:'clean-123'},
+        machines:[{key:'site',mode:'create',after:[],plan:{os:'ubuntu',machines:[{name:'site',node:'pve',vmid:222,
+          cores:1,memory:1024,disk:32,storage:'disks',bridge:'test'}],purpose:'vm',notes:[],checks:['login','web'],tasks:[]}}]})};
+    }
+    if(url.endsWith('/labs/run')){
+      requests.push(JSON.parse(opts.body));
+      return {ok:false,status:409,json:async()=>({error:'End of fixture'})};
+    }
+    return fetch(url,opts);
+  };
+  try{
+    await w.openSavedPack('site');
+    assert.equal(doc.querySelectorAll('[data-shared-input]').length,1);
+    $('[data-shared-input]').value='South';
+    await click('[name=baseline]');
+    await click('#lab-next');
+    assert.deepEqual(requests[0].values,{team:'South'});
+    assert.equal(requests[0].baseline,true);
+    assert.match($('#lab-fields').textContent,/Guest sign-in, Website/);
+    await click('#lab-edit');
+    assert.equal($('[data-shared-input]').value,'South');
+    assert.ok($('[name=baseline]').checked);
+    await click('#lab-next');await click('#lab-fields [name=confirmed]');await click('#lab-next');
+    assert.match($('#lab-error').textContent,/reset point/);
+    assert.equal(requests.length,2);
+    await click('[name=baseline_confirmed]');await click('#lab-next');
+    assert.deepEqual(requests[2],{plan_id:'plan',confirmed:true,baseline_confirmed:true,risk_confirmed:false});
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('deployment keeps a failed check distinct from the build and validates recheck and reset targets',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const guest={key:'web',name:'web',node:'pve',vmid:201,mode:'create',owned:true,after:[],
+    job_id:'machine',platform:'linux',status:'succeeded',checks:['login','web']};
+  const report={id:'first',status:'failed',results:[{key:'web',check:'login',label:'Guest sign-in',status:'passed'},
+    {key:'web',check:'web',label:'Website',status:'failed',hint:'Check localhost first.'}],checked_at:500,checkpoint_saved:false};
+  const run={id:'example',name:'Training',server_id:f.server.id,status:'succeeded',machines:[guest],
+    baseline:{snapshot:'clean-lab',checkpoint_id:'point'},readiness:report};
+  const root='/api/simple/labs/runs/example',submissions=[];
+  let mismatch=true;
+  w.fetch=async(url,opts)=>{
+    const result=data=>({ok:true,json:async()=>structuredClone(data)});
+    if(url===root)return result(run);
+    if(!url.startsWith(root+'/'))return fetch(url,opts);
+    const body=JSON.parse(opts.body);
+    assert.equal(opts.headers['X-Proxmate-Server'],run.server_id);
+    const plan={id:'next',name:run.name,run_id:run.id,server_id:run.server_id};
+    if(url===root+'/readiness/plan'){
+      assert.deepEqual(body,{});
+      return result({...plan,machines:[{...guest,credential_name:'Web login',vmid:mismatch?202:201}]});
+    }
+    if(url===root+'/readiness/run'){
+      submissions.push(body);report.id='again';report.status='running';report.results=[];
+      return result({id:'again'});
+    }
+    if(url===root+'/maintenance/plan'){
+      assert.deepEqual(body,{operation:'reset-lab',checkpoint_id:'point'});
+      return result({...plan,operation:body.operation,confirmation:run.name,snapshot:'clean-lab',dangerous:true,
+        machines:[{...guest,action:'reset-lab',status:'running'}]});
+    }
+    if(url===root+'/maintenance/run'){
+      submissions.push(body);
+      return {ok:false,status:409,json:async()=>({error:'Stop before execution'})};
+    }
+    throw Error(url);
+  };
+  try{
+    await w.openLabRun('example');
+    assert.match($('.lab-progress').textContent,/Needs attention/);
+    assert.match($('.lab-readiness .failed').textContent,/Website/);
+    assert.match($('.lab-readiness .failed small').textContent,/Check localhost/);
+    assert.equal($('[data-reset-lab]'),null);
+    await click('[data-recheck]');
+    assert.match($('#lab-error').textContent,/deployment changed/);
+    assert.equal(submissions.length,0);
+    await click('#lab-next');mismatch=false;
+    await click('[data-recheck]');
+    assert.match($('#lab-fields').textContent,/Web login/);
+    await click('#lab-next');assert.equal(submissions.length,0);
+    await click('#lab-fields [name=confirmed]');await click('#lab-next');
+    assert.deepEqual(submissions,[{plan_id:'next',confirmed:true}]);
+    assert.equal($('#lab-run').dataset.status,'running');
+    Object.assign(report,{status:'succeeded',stale:true,checkpoint_saved:true});
+    await click('#lab-next');
+    assert.match($('.lab-progress').textContent,/Recheck needed/);
+    assert.match($('.lab-readiness').textContent,/Verify guest logins/);
+    await click('[data-reset-lab]');
+    assert.match($('#lab-fields').textContent,/discards changes/);
+    await click('#lab-fields [name=risk_confirmed]');
+    $('#lab-fields [name=confirmation]').value='wrong';
+    await click('#lab-next');assert.equal(submissions.length,1);
+    $('#lab-fields [name=confirmation]').value=run.name;
+    await click('#lab-next');
+    assert.deepEqual(submissions[1],{plan_id:'next',confirmed:true,risk_confirmed:true,confirmation:run.name});
     assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });

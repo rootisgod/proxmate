@@ -5,6 +5,7 @@ import uuid
 from werkzeug.exceptions import Conflict
 
 import diagnostics
+import lab_baseline
 import lab_checkpoints
 import lab_membership
 import lab_power
@@ -17,10 +18,11 @@ from vm_config import config_identity, lab_machine_identity, reviewed_target_ide
 
 TIMERS = ('auto-shutdown','expire-lab')
 REMOVE = ('delete-lab','expire-lab')
-CHECKPOINT = ('restore-checkpoint','delete-checkpoint')
+CHECKPOINT = ('restore-checkpoint','delete-checkpoint','reset-lab')
 FIELDS = {
     'checkpoint': {'snapshot','description'},
     'restore-checkpoint': {'checkpoint_id'},
+    'reset-lab': {'checkpoint_id'},
     'delete-checkpoint': {'checkpoint_id'},
     'delete-lab': set(),
     'auto-shutdown': {'after_hours'},
@@ -91,10 +93,15 @@ def inspect_one(client, resources, role, identities, plan, checkpoint):
         if action in REMOVE:
             target['deletion']=vm_actions.deletion(client,role,cfg)
         elif action=='checkpoint':
-            lab_checkpoints.check_config(cfg)
+            if 'baseline' in plan:
+                if status!='running' and not plan.get('stopping'):
+                    raise Conflict('Start all lab machines before saving the initial reset point.')
+                lab_baseline.verify(client,role,cfg,plan['baseline'][role['job_id']])
+            else:
+                lab_checkpoints.check_config(cfg)
             vm_snapshots.find(client,role,plan['snapshot'],creating=True)
         elif action in CHECKPOINT:
-            target['snapshot_identity']=lab_checkpoints.prove(client,role,cfg,checkpoint)
+            target['snapshot_identity']=lab_checkpoints.prove(client,role,cfg,checkpoint,reset=action=='reset-lab')
     except ValueError as exc:
         raise Conflict(f"VM {role['vmid']}: {exc}") from None
     return target,cfg
@@ -182,6 +189,20 @@ def require_unchanged(expected, current):
         raise Conflict('A machine, disk, snapshot or power state changed. Review the lab again.')
 
 
+def initial_checkpoint(manager, run, requested, log):
+    """Apply only the opt-in checkpoint frozen at deployment, after all checks passed."""
+    roles=ordered_roles(run,'checkpoint')
+    if (run.get('baseline')!=requested or not requested or any(r['mode']!='create' for r in roles)):
+        raise Conflict('This lab has no approved initial checkpoint for these machines.')
+    plan=dict(operation='lab-maintenance',direction='checkpoint',server_id=run['server_id'],lab_run_id=run['id'],
+              name=run['name'],description='Verified lab before practice',baseline=lab_baseline.evidence(manager,roles),
+              **requested)
+    identities=lab_membership.recorded_identities(manager,run,roles)
+    with lab_power.power_session() as client:
+        plan['targets']=inspect_all(client,roles,identities,plan,None)
+    execute(manager,run,plan,log)
+
+
 def execute(manager, run, plan, log):
     action=plan['direction']
     if (action not in FIELDS or plan['server_id']!=run['server_id'] or plan['lab_run_id']!=run['id'] or
@@ -204,9 +225,9 @@ def execute(manager, run, plan, log):
             require_unchanged(target,live)
             return cfg
 
-        if action in TIMERS or action=='checkpoint':
+        if action in TIMERS or action in ('checkpoint','reset-lab'):
             pairs=list(zip(roles,targets))
-            if action=='checkpoint':
+            if action in ('checkpoint','reset-lab'):
                 pairs.reverse()
             for role,target in pairs:
                 if target['status']=='running':
@@ -217,34 +238,54 @@ def execute(manager, run, plan, log):
                 return
             # Never snapshot or remove the first machine until every VM is down.
             stopped=[dict(t,status='stopped') for t in targets]
+            if 'baseline' in plan:
+                plan=dict(plan,stopping=True)
             require_unchanged(stopped,inspect_all(client,roles,identities,plan,record))
         else:
             stopped=targets
 
+        if action in ('restore-checkpoint','reset-lab') and run.get('readiness'):
+            # A partial restore also invalidates any earlier readiness report.
+            manager.put('lab-runs',dict(manager.get('lab-runs',run['id']),restored_at=time.time()))
         members={}
         for role,target in zip(roles,stopped):
             cfg=checked(role,target)
             if action in REMOVE:
                 vm_actions.delete_guest(manager,client,target,cfg,log,member=lab_membership.link(run,role))
             elif action=='checkpoint':
+                volume=plan.get('baseline',{}).get(role['job_id'],{}).get('volume')
+                if volume:
+                    cfg=lab_baseline.finish_setup(client,target,cfg,volume,log)
+                    target['identity']=reviewed_target_identity(cfg)
                 members[role['key']]=lab_checkpoints.capture(manager,client,target,cfg,plan,log)
             elif action in CHECKPOINT:
-                restore=action=='restore-checkpoint'
+                restore=action in ('restore-checkpoint','reset-lab')
                 operation='restore' if restore else 'delete-snapshot'
                 vm_snapshots.apply(manager,client,target,cfg,dict(operation=operation,snapshot=plan['snapshot']),log)
                 if restore:
                     if lab_power.power_state(client,role)!='stopped':
                         raise Conflict('VM started unexpectedly. Check the restored machines before continuing.')
-                    lab_checkpoints.restored(manager,client,run,target,cfg,record)
+                    restored=lab_checkpoints.restored(manager,client,run,target,cfg,record)
+                    if action=='reset-lab':
+                        identities[role['key']]=lab_machine_identity(restored)
+                        target.update(machine=identities[role['key']],revision=config_identity(restored),
+                                      identity=reviewed_target_identity(restored))
         if action=='checkpoint':
             lab_checkpoints.complete(manager,run,plan,members)
             log('Checkpoint saved. Starting only machines which were running before this job.')
-            for role,target in zip(roles,targets):
-                if target['status']=='running':
+            for role,target,original in zip(roles,stopped,targets):
+                if original['status']=='running':
                     cfg,status=lab_power.verified_guest(client,client.resources(),role,target['machine'])
                     if status!='stopped' or reviewed_target_identity(cfg)!=target['identity']:
                         raise Conflict('The VM changed during the checkpoint. Check the lab before starting it.')
                     lab_power.change_state(client,role,'start',log)
+        elif action=='reset-lab':
+            # All original disks must be restored before even the first VM is started.
+            require_unchanged(stopped,inspect_all(client,roles,identities,plan,record))
+            for role,target in zip(roles,stopped):
+                checked(role,target)
+                lab_power.change_state(client,role,'start',log)
+            log('Reset complete. Created VMs started in dependency order. Verify guest logins and services again.')
         elif action=='delete-checkpoint':
             with manager.db() as con:
                 con.execute("DELETE FROM records WHERE kind='lab-checkpoints' AND id=?",(record['id'],))

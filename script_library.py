@@ -49,6 +49,17 @@ EXAMPLES = [
             "$os = Get-CimInstance Win32_OperatingSystem\n"
             "$report = [PSCustomObject]@{\n    Computer = $env:COMPUTERNAME\n    Windows = $os.Caption\n    Build = $os.BuildNumber\n}\n"
             "$report | ConvertTo-Json | Set-Content -Path (Join-Path $env:ProgramData 'lab-system.json')\n"),
+    example('linux-database', 'Save database connection details', 'linux', 'ansible',
+            'Write a server name and address to /etc/lab-database.env without credentials or network changes.',
+            """- name: Save the lab database endpoint
+  ansible.builtin.copy:
+    dest: /etc/lab-database.env
+    mode: '0644'
+    content: |
+      DB_HOST={{ proxmate_inputs.hostname }}
+      DB_ADDRESS={{ proxmate_inputs.address }}
+""", parameters={'hostname':'Database hostname','address':'Database IPv4 address'},
+            defaults={'hostname':'localhost','address':'127.0.0.1'}),
     example('linux-folder', 'Create a shared tools directory', 'linux', 'ansible',
             'Create /opt/lab-tools with predictable permissions.',
             "- name: Create the tools directory\n  ansible.builtin.file:\n    path: /opt/lab-tools\n    state: directory\n    mode: '0755'\n"),

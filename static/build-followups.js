@@ -91,7 +91,7 @@ function reviewRemaining(job,target){
     if(!progress.isConnected||!$('#manage-dialog').open)return;
     const warning=plan.recovery.started?'<p>The first task below was started and may have changed the guest. Check its effects before running it again.</p>':'';
     const destination=plan.targets[0];
-    const tasks='<ol>'+plan.tasks.map(t=>'<li>'+esc(t.name)+' '+esc(Object.values(t.params||{}).join(', '))+
+    const tasks='<ol>'+plan.tasks.map(t=>'<li>'+esc(t.name)+' '+esc(Object.values(t.params||{}).map(taskValueText).join(', '))+
       (t.data_disk?' · '+esc(t.data_disk.size)+' GiB NTFS · '+esc(t.data_disk.letter||'Automatic drive letter'):'')+'</li>').join('')+'</ol>';
     mgDialog('Review remaining tasks','<h3>'+esc(destination.name)+' · '+esc(target.target)+'</h3><p>'+
       'Login verified · '+esc(destination.credential_name)+' · '+esc(destination.guest_host)+'</p>'+warning+tasks+

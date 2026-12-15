@@ -2,10 +2,10 @@
 
 The [everyday Windows workflows](docs/windows-workflows.md) describe the intended template, clone and ISO experience, acceptance criteria and disposable-guest validation.
 
-## Future features
+## Lab workflows
 
-1. **Manage a deployed lab.** The [deployment check and cleanup preview](static/lab-packs.md#inspect-a-deployment) and [reviewed startup and graceful shutdown](static/lab-packs.md#start-or-shut-down-a-deployment) are implemented. Future work covers explicitly reviewed removal of owned machines and unused credentials. Protect existing VMs used for scripts, shared credentials and guests whose identity has changed. Recheck live identity and references at execution. A previous preview grants no permission to change a machine.
-2. **Pass discovered values between machines.** [Windows domain labs](static/lab-packs.md#windows-domain-lab) can use a directly preceding controller’s verified IPv4 address for member DNS, supply a delegated join credential at review and verify membership after reboot. General script inputs that reference other machines’ addresses or hostnames remain future work. Preserve the deployment, machine identity and retry checks when extending this capability.
+1. [Lab maintenance](static/lab-packs.md) covers startup, shutdown, checkpoints, reset and reviewed removal of created machines. Existing VM targets and shared credentials remain outside lab cleanup.
+2. [Shared inputs and machine outputs](static/lab-packs.md#shared-inputs-and-machine-outputs) cover shared setup defaults, verified IPv4 and hostname inputs. The Windows business blueprints use versioned practice roles. See [readiness and reset points](static/lab-packs.md#readiness-and-reset-points) for post-build verification.
 
 Dashboard recovery and portable configuration migration are implemented. See the [specification, implementation plan and operator guide](docs/dashboard-backups.md).
 

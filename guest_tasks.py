@@ -78,6 +78,10 @@ def validate_input(key,value,spec):
             purpose = 'join account' if key == 'join_password' else 'restore'
             raise ValueError(f'Supply a 12–128 character {purpose} password without control characters.')
         return
+    if kind=='company':
+        if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 .&-]{0,47}', value) or value != value.strip():
+            raise ValueError('Use a company name of up to 48 letters, numbers, spaces, dots, & or hyphens.')
+        return
     if kind=='domain_user':
         if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', value):
             raise ValueError('Enter the join account name without its domain, for example LabJoin.')
@@ -135,6 +139,15 @@ def compile_task(item, params, *, controller=None):
     if item['id'] in ('linux-service','windows-service') and 'state' in params and params['state'] not in ('started', 'stopped', 'restarted'):
         raise ValueError('Service state must be started, stopped or restarted')
     ident = item['id']
+    if item.get('kind') == 'lab-office':
+        if not item.get('office'):
+            raise ValueError('Review the practice company as part of a new Windows lab.')
+        play = {'ansible.windows.win_powershell':dict(script=item['body'], parameters=item['office'])}
+        if 'Employees' in item['office']:
+            # Group Policy needs a local logon on the new controller to access SYSVOL.
+            play.update(become=True, become_method='runas', become_user='{{ ansible_user }}',
+                        vars={'ansible_become_password':'{{ ansible_password }}'})
+        return [play]
     if ident in DOMAIN_CHANGES:
         tasks=yaml.safe_load(item['body'])
         for task in tasks:

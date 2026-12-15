@@ -178,7 +178,7 @@ function labTasks(pack, machine, reviewedTasks = []) {
       '<details><summary>' + esc(task.file) + '</summary><pre>' + esc(pack.scripts[task.file]) + '</pre></details>' :
       esc(task.run) + ' · version ' + esc(task.version);
     const params = Object.entries({...task.with,...reviewed?.params}).map(([key, value]) => '<dt>' + esc(key) + '</dt><dd>' +
-      (typeof value === 'object' && value?.prompt ? (reviewed ? 'Supplied for this run' : 'Prompt at deployment') : esc(value)) + '</dd>').join('');
+      (typeof value === 'object' && value?.prompt ? (reviewed ? 'Supplied for this run' : 'Prompt at deployment') : esc(taskValueText(value))) + '</dd>').join('');
     const name = reviewed?.name || machine.editable_tasks?.[i]?.name;
     return '<li>' + (name ? '<strong>' + esc(name) + '</strong><br>' : '') + source +
       (params ? '<dl class="lab-params">' + params + '</dl>' : '') + '</li>';
@@ -230,12 +230,13 @@ function afterLabel(machine) {
 async function prepareLabSetup(pack, fields, repeat) {
   const existing = pack.machines.some(m => m.source.kind === 'existing');
   const creates = pack.machines.some(m => m.source.kind !== 'existing');
-  const [options,connections,credentials,resources] = await Promise.all([
+  const [options,connections,credentials,resources,features] = await Promise.all([
     creates ? api('simple/options') : {destinations:[]},
-    existing ? api('manage/connections') : [], existing ? api('manage/credentials') : [], existing ? api('simple/resources') : []
+    existing ? api('manage/connections') : [], existing ? api('manage/credentials') : [], existing ? api('simple/resources') : [],
+    pack.machines.some(m => m.checks?.length) ? labFeatures() : null
   ]);
   if (!labActive(fields))return;
-  const local={...options,connections,credentials,existingGuests:resources.filter(g => g.type === 'qemu' && !g.template)};
+  const local={...options,features,connections,credentials,existingGuests:resources.filter(g => g.type === 'qemu' && !g.template)};
   if (repeat) {
     local.repeat=repeat.mode;
     mapLab(pack,local,repeat.bindings,false);
@@ -322,12 +323,12 @@ function labSetupCard(pack, machine, index, options, name) {
   const description = [esc(label),esc(hint),source.edition && esc(source.edition),...hardware,afterLabel(machine)].filter(Boolean);
   const machineName = wf('name','New machine name',name,'text','required maxlength="12" pattern="[A-Za-z](?:[A-Za-z0-9\\-]{0,10}[A-Za-z0-9])?"');
   return start + (settings.purpose === 'template' ? ' · Create template' : '') + '</legend>' +
-    '<div class="lab-machine-summary"><p>' + description.join(' · ') + '</p>' + labTasks(pack,machine) + '</div>' +
+    '<div class="lab-machine-summary"><p>' + description.join(' · ') + '</p>' + labCheckLabels(machine.checks,options.features) + labTasks(pack,machine) + '</div>' +
     '<div class="lab-install-slot"><fieldset class="lab-placement" aria-label="Installation settings"></fieldset></div>' +
     labAccess(machine,options.build_defaults,machineName) + labDomainDns(machine) + '</fieldset>';
 }
 
-function mapLab(pack, options, previous = Object.create(null), link = true) {
+function mapLab(pack, options, previous = Object.create(null), link = true, priorReview = {}) {
   if (!options.destinations.length && pack.machines.some(m => m.source.kind !== 'existing')) {
     throw Error('Connect a node with VM storage, ISO storage and a bridge before reviewing this lab.');
   }
@@ -340,10 +341,10 @@ function mapLab(pack, options, previous = Object.create(null), link = true) {
     'This creates fresh VMs from the saved lab. No disk contents or previous logins are copied. Check placement and isolate duplicate domains or static addresses.'+
     (pack.machines.some(m=>m.source.kind==='existing')?' Choose existing script targets again.':'')+'</p>':'';
   const fields = labStep((repeat==='clone'?'Clone ':repeat==='rebuild'?'Rebuild ':'Set up ') + pack.name,
-    intro+'<div class="lab-mapping"><div class="lab-common"><label class="check" hidden>' +
+    intro+labSharedFields(pack,priorReview.values)+labPracticeNote(pack)+'<div class="lab-mapping"><div class="lab-common"><label class="check" hidden>' +
     '<input type="checkbox" id="lab-share-install">Use the same installer and location for ' +
     (cards.length === 2 ? 'both' : 'all ' + cards.length) + ' machines</label></div>' +
-    cards.join('') + '</div>', 'Review lab', 'Checking machines and local sources…', reviewLab, validate);
+    cards.join('') + labBaselineChoice(pack,!!priorReview.baseline) + '</div>', 'Review lab', 'Checking machines and local sources…', reviewLab, validate);
   labStage(2,pack.id);
   const rows = [...fields.querySelectorAll('[data-machine-index]')];
   const missing = $('#lab-missing');
@@ -378,9 +379,10 @@ function mapLab(pack, options, previous = Object.create(null), link = true) {
     else {
       bindBuildLogin(row.querySelector('.lab-access'));
       const dns = row.querySelector('[name=dns_from]');
-      if (dns) dns.value = previous[machine.key]?.dns_from || '';
+      if (dns && previous[machine.key] && !machine.required_dns) dns.value = previous[machine.key].dns_from || '';
     }
   });
+  const promptValue = bindLabJoinPrompts(pack.machines,rows);
   fields.oninput = fields.onchange = event => {
     if (event.target.name === 'name') for (const input of fields.querySelectorAll('[name=name]')) input.setCustomValidity('');
     refresh();
@@ -392,7 +394,7 @@ function mapLab(pack, options, previous = Object.create(null), link = true) {
     for (const [i,row] of rows.entries()) {
       const machine = pack.machines[i];
       const prompts = [...row.querySelectorAll('[data-prompt]')];
-      const inputs = Object.fromEntries(prompts.map(input => [input.dataset.prompt,input.value]));
+      const inputs = Object.fromEntries(prompts.map(input => [input.dataset.prompt,promptValue(input)]));
       if (machine.source.kind === 'existing') {
         const existing = await existingLabBinding(row,machine,options);
         bindings[machine.key] = existing.binding;
@@ -411,7 +413,10 @@ function mapLab(pack, options, previous = Object.create(null), link = true) {
       secrets[machine.key] = login;
     }
     if (!labActive(area)) return;
-    const review = await api('simple/labs/plan',{pack_id:pack.id,bindings,secrets});
+    const values = Object.fromEntries(Array.from(area.querySelectorAll('[data-shared-input]'),el => [el.dataset.sharedInput,el.value]));
+    const baseline = !!area.querySelector('[name=baseline]')?.checked;
+    const review = await api('simple/labs/plan',{pack_id:pack.id,bindings,secrets,
+      ...(baseline ? {baseline} : {}),...(Object.keys(values).length ? {values} : {})});
     if (labActive(area)) confirmLab(pack,options,bindings,review,installs.linked());
   }
 }
@@ -436,7 +441,7 @@ function confirmLab(pack, options, bindings, review, link) {
     return '<fieldset><legend>' + title + '</legend><div class="lab-review-target">' +
       esc(target.node) + ' / VM ' + esc(target.vmid) + (target.name !== machine.key ? ' · ' + esc(machine.key) : '') +
       (order.length ? ' · Starts after ' + order.join(', ') : '') + '</div>' +
-      buildReview(plan, imported.os === 'windows', false) + bundled + '</fieldset>';
+      buildReview(plan, imported.os === 'windows', false) + labCheckLabels(plan.checks,options.features) + bundled + '</fieldset>';
   });
   const license = pack.machines.some(m => m.os === 'windows' && m.source.kind !== 'existing') ? ' I am authorised to use the Windows media and accept its licence.' : '';
   const existing = review.machines.some(m => m.mode === 'existing');
@@ -444,14 +449,22 @@ function confirmLab(pack, options, bindings, review, link) {
   const total = key => created.reduce((sum,m) => sum + m[key],0);
   const capacity = created.length > 1 ? '<p class="lab-capacity"><strong>' + created.length + ' new machines</strong> · ' +
     total('cores') + ' vCPU · ' + total('memory') / 1024 + ' GiB RAM · ' + total('disk') + ' GiB system disks</p>' : '';
-  const details = capacity + cards.join('') + domainLabAdvice(pack,bindings);
+  const shared = review.values ? '<p class="lab-capacity">' + Object.entries(review.values).map(([k,v]) =>
+    '<strong>' + esc(k.replaceAll('_',' ')) + '</strong> ' + esc(v)).join(' · ') + '</p>' : '';
+  const details = capacity + shared + labPracticeNote(pack) + cards.join('') + domainLabAdvice(pack,bindings);
+  const windows = pack.machines.some(m => m.os === 'windows' && m.source.kind === 'iso');
+  const checkpoint = review.baseline ? '<div class="lab-baseline">' + wc('baseline_confirmed','Save the clean reset point ' +
+    esc(review.baseline.snapshot) + ' after all checks pass.') + '<p>Approve shutting down all VMs, ' +
+    (windows ? 'ejecting and deleting only the generated Windows answer ISOs, ' : '') +
+    'taking disk snapshots and starting the lab again. A failed check skips this step.</p></div>' : '';
   const fields = labStep('Review ' + review.name,'<div class="lab-review-summary">' + details + '</div>' +
-    wc('confirmed','Deploy the reviewed lab in the listed order.' + license) +
+    wc('confirmed','Deploy the reviewed lab in the listed order.' + license) + checkpoint +
     (existing ? wc('existing_confirmed','Run the listed scripts on the existing VMs identified above.') : '') +
     (review.dangerous ? wc('risk_confirmed','I reviewed and approve the scripts and sensitive settings in this lab.') : ''),
     'Deploy lab', 'Submitting reviewed lab…', async area => {
       const run = await api('simple/labs/run',{plan_id:review.id,confirmed:area.querySelector('[name=confirmed]').checked,
         ...(existing ? {existing_confirmed:area.querySelector('[name=existing_confirmed]').checked} : {}),
+        ...(review.baseline ? {baseline_confirmed:area.querySelector('[name=baseline_confirmed]').checked} : {}),
         risk_confirmed:!!area.querySelector('[name=risk_confirmed]')?.checked});
       if (!labActive(area)) return;
       showLabRun(run,pack);
@@ -460,6 +473,7 @@ function confirmLab(pack, options, bindings, review, link) {
       const missing = area.querySelector('input[required]:not(:checked)');
       if (!missing) return true;
       $('#lab-error').textContent = missing.name === 'existing_confirmed' ? 'Confirm the changes to the listed existing VMs.' :
+        missing.name === 'baseline_confirmed' ? 'Approve the reset point and lab restart or go back to turn it off.' :
         missing.name === 'risk_confirmed' ? 'Review and approve the scripts and sensitive settings.' : 'Confirm the reviewed deployment before continuing.';
       missing.scrollIntoView?.({block:'center'});
       missing.focus();
@@ -467,7 +481,7 @@ function confirmLab(pack, options, bindings, review, link) {
     });
   for (const input of fields.querySelectorAll('[type=checkbox]')) input.required = true;
   labStage(3);
-  $('#lab-edit').onclick = () => mapLab(pack,options,bindings,link);
+  $('#lab-edit').onclick = () => mapLab(pack,options,bindings,link,review);
 }
 
 function renderLabsWorkspace() {
@@ -512,7 +526,7 @@ function showLabLibrary(workspace,kind) {
     '</span><input type="search" placeholder="Search by name"></label>' +
     (packs ? '<button type="button" id="lab-export">Export saved builds</button>' :
       '<label>Status<select class="lab-status-filter"><option value="">All statuses</option>' +
-      ['queued','running','waiting','succeeded','failed','interrupted'].map(status => '<option>' + status + '</option>').join('') + '</select></label>') +
+      ['queued','running','waiting','succeeded','failed','interrupted','stale','blocked'].map(status => '<option value="' + status + '">' + (status === 'stale' ? 'Recheck needed' : status) + '</option>').join('') + '</select></label>') +
     '</div><div id="lab-' + kind + '" class="lab-list-results"></div>';
   if (packs) $('#lab-export').onclick = selectLabBuilds;
   const results = library.querySelector('.lab-list-results');
@@ -549,7 +563,7 @@ function drawLabList(area,kind) {
   const status = library.querySelector('.lab-status-filter')?.value;
   library.querySelector('.lab-search').hidden = !area._labRecords.length;
   library.querySelector('.lab-list-toolbar').hidden = !packs && !area._labRecords.length;
-  const rows = area._labRecords.filter(r => r.name.toLowerCase().includes(query) && (!status || r.status === status));
+  const rows = area._labRecords.filter(r => r.name.toLowerCase().includes(query) && (!status || labStatus(r).status === status));
   if (!rows.length) {
     const filtered = !!area._labRecords.length;
     const heading = filtered ? 'No matches' : packs ? 'No saved lab packs yet' : 'No deployments yet';
@@ -574,7 +588,7 @@ function drawLabList(area,kind) {
     '</th><th scope="col">Actions</th></tr></thead><tbody>' + rows.map((r,i) =>
       '<tr data-record="' + i + '"><th scope="row">' + (packs?packStar(r):'') + esc(r.name) + (packs?'':labTimerNotice(r)) + '</th><td>' +
       (packs ? esc(r.machine_count) + (r.machine_count === 1 ? ' machine' : ' machines') : r.retired_at?'<span class="pill">Removed</span>':
-        r.removed?.length?'<span class="pill">Partly removed</span>':'<span class="pill ' + esc(r.status) + '">' + esc(r.status) + '</span>') +
+        r.removed?.length?'<span class="pill">Partly removed</span>':'<span class="pill ' + esc(labStatus(r).status) + '">' + esc(labStatus(r).label) + '</span>') +
       '</td><td>' + esc(new Date(r.created * 1000).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})) +
       '</td><td><div class="lab-row-actions">' + (packs ? '<button type="button" data-pack-action="setup">Set up lab</button>' +
       '<button type="button" data-pack-action="edit">Edit a copy</button><a href="/api/simple/labs/packs/' + encodeURIComponent(r.id) + '/export" download>Download ZIP</a>' :
@@ -620,7 +634,7 @@ async function openLabRun(id) {
 function showLabRun(run,pack) {
   const fields = labStep(run.name + ' deployment',
     '<div id="lab-run"><div class="lab-progress" role="status"></div>' +
-    '<div class="lab-roles"></div><div class="lab-followup"></div>' +
+    '<div class="lab-roles"></div><section class="lab-readiness"></section><div class="lab-followup"></div>' +
     '<div class="lab-check"><div><h3>Machine details</h3><p>Check identities and preview cleanup.</p></div>' +
     '<button type="button" id="lab-check-machines">Check machines</button></div><div class="lab-power"></div>' +
     '<div class="lab-check-status" role="status"></div><div class="lab-tools"></div></div>',
@@ -683,22 +697,24 @@ function labMachineCheck(machine, originalName, run, jobId) {
 }
 
 function drawLabRun(panel, run) {
-  const revision = JSON.stringify([run.status,run.removed,run.expires_at,run.shutdown_at,...run.machines.map(m => [m.job_id,m.status,m.owned])]);
+  const revision = JSON.stringify([run.status,run.readiness,run.removed,run.expires_at,run.shutdown_at,...run.machines.map(m => [m.job_id,m.status,m.owned])]);
   if (panel._revision === revision) return;
   if (panel._run && panel.querySelector('.lab-check-status').textContent) {
     panel.querySelector('.lab-check-status').textContent = 'Job status changed. Check machines again for a current preview.';
   }
   panel._run = run;
   panel._revision = revision;
-  panel.dataset.status = run.status;
+  const state = labStatus(run);
+  panel.dataset.status = state.status;
+  drawLabReadiness(panel,run);
   drawLabPower(panel,run);
   drawLabTools(panel,run);
   const completed = run.machines.filter(m => m.status === 'succeeded').length;
   const total = run.machines.length;
-  panel.querySelector('.lab-progress').innerHTML = '<span class="pill ' + esc(run.status) + '">' + esc(run.status) +
+  panel.querySelector('.lab-progress').innerHTML = '<span class="pill ' + esc(state.status) + '">' + esc(state.label) +
     '</span><progress aria-label="Successful machines" value="' + completed + '" max="' + total + '"></progress>' +
     '<strong>' + completed + ' of ' + total + ' succeeded</strong>' +
-    (['queued','running','waiting'].includes(run.status) ? '<small>Updates automatically</small>' : '');
+    (['queued','running','waiting'].includes(state.status) ? '<small>Updates automatically</small>' : '');
   drawLabRoles(panel, run, null);
 }
 

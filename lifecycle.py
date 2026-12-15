@@ -299,6 +299,9 @@ class Lifecycle:
     def after_provision(self,d,result,job_id,log,extra=None):
         p=operations.Proxmox();cfg=p.call('GET',vm_path(d)+'/config')
         record=dict(id=job_id,node=d['node'],vmid=d['vmid'],machine_identity=machine_identity(cfg),created=time.time(),config=provenance(d),source=result or {},tasks=[],**(extra or {}))
+        if record.pop('capture_baseline',False):
+            import lab_baseline
+            record['baseline_hardware']=lab_baseline.hardware(cfg,record['source'])
         if (result or {}).get('created_smbios') and cfg.get('smbios1')!=result['created_smbios']:
             raise ValueError('New VM identity changed since allocation')
         if (result or {}).get('machine_identity') and result['machine_identity']!=record['machine_identity']:

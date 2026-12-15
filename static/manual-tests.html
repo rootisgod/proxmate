@@ -43,6 +43,8 @@
           <li><a href="#bulk">6. Bulk automation</a></li>
           <li><a href="#recovery">7. Backup and recovery</a></li>
           <li><a href="#portable">8. Export and recreate a lab</a></li>
+          <li><a href="#handoff">9. Linked servers and reset</a></li>
+          <li><a href="#company">10. Practice company</a></li>
           <li><a href="#edge">Failure and retry checks</a></li>
         </ul>
       </details>
@@ -226,6 +228,39 @@ Get-Content C:\ProgramData\lab-system.json</code></pre>
           <li><label><input type="checkbox" id="portable-4"><span>Review the destination, then deploy. Follow both jobs in Deployments. Repeat the domain checks from test 4 on the new machines.</span></label></li>
         </ol>
         <div class="result"><label><input type="checkbox" id="portable-pass"><span><strong>Pass if</strong> the new lab works independently with the same scripts and order, and the original machines are untouched.</span></label></div>
+      </article>
+      <article id="handoff">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#data-services"></use></svg>
+          <h2>9. Linked servers and reset</h2>
+          <a href="/#labs/blueprints" target="_blank" rel="noopener">Blueprints ↗</a>
+        </header>
+        <p>Use two disposable Ubuntu guests and storage that supports snapshots. Reset discards newer disk and configuration changes. Keep an independent backup of anything important.</p>
+        <ol>
+          <li><label><input type="checkbox" id="handoff-1"><span>Choose <strong>Web &amp; database → Use blueprint</strong>. Select <code>web01</code>. Verify that the last script takes the database hostname and IPv4 from <code>db01</code>. Inspect <strong>Readiness checks</strong> on both roles.</span></label></li>
+          <li><label><input type="checkbox" id="handoff-2"><span>Choose <strong>Save &amp; set up</strong>. Give the database a different available machine name. Select <strong>Save a clean reset point</strong>. Review both VMs, the shutdown and restart, then approve and deploy.</span></label></li>
+          <li><label><input type="checkbox" id="handoff-3"><span>In <strong>Deployments</strong>, wait for both builds, sign-ins, PostgreSQL and Website checks and the final checkpoint job to succeed. Check that both guests start.</span></label></li>
+          <li><label><input type="checkbox" id="handoff-4"><span>On the web VM, run <code>cat /etc/lab-database.env</code>. Compare the database name and address with Inventory. This test requires no remote PostgreSQL access.</span></label></li>
+          <li><label><input type="checkbox" id="handoff-5"><span>On that VM, create a disposable marker with <code>touch ~/after-checkpoint.txt</code>. Choose <strong>Reset lab…</strong>, check the exact VMs and point, acknowledge data loss and type the lab name. Watch Activity to completion.</span></label></li>
+          <li><label><input type="checkbox" id="handoff-6"><span>Check both VMs in Inventory, verify the guest logins again and confirm that the marker is gone. Use <strong>Check again… → Run checks</strong> after reviewing the targets.</span></label></li>
+        </ol>
+        <div class="result"><label><input type="checkbox" id="handoff-pass"><span><strong>Pass if</strong> the script used the reviewed name and verified address, the reset removed the marker, and the checks pass again without creating another checkpoint.</span></label></div>
+      </article>
+      <article id="company">
+        <header>
+          <svg width="40" height="40" fill="none" aria-hidden="true"><use href="/static/workspace-art.svg#topology"></use></svg>
+          <h2>10. Practice company</h2>
+          <a href="/#labs/blueprints" target="_blank" rel="noopener">Blueprints ↗</a>
+        </header>
+        <p>Use an isolated network with a reserved controller address, Windows Server Desktop Experience and the guest tools ISO. The four default VMs request 16 GiB of RAM. For a lighter directory-only exercise, use <strong>Practice directory</strong> and skip the member checks.</p>
+        <ol>
+          <li><label><input type="checkbox" id="company-1"><span>Choose <strong>Small business</strong> and inspect the roles. Select <strong>Save &amp; set up</strong>. Set the company to Hilltop, choose an unused test domain and select 25 employees. Check that the domain appears only once in Lab settings.</span></label></li>
+          <li><label><input type="checkbox" id="company-2"><span>Select the installer and edition. Enter guest logins and a separate DSRM password. In Small business, select <strong>Use one join password</strong>. Check that the three members are listed, enter the domain account password once and verify member DNS. Review the targets and scripts, then deploy.</span></label></li>
+          <li><label><input type="checkbox" id="company-3"><span>Wait for the checks. On the controller, open Active Directory Users and Computers. Inspect <strong>Proxmate Practice</strong> for Finance, HR, IT, Sales and Management. Each should have five disabled users and a matching PM- group. Check that the screen saver policy links only to the practice OU.</span></label></li>
+          <li><label><input type="checkbox" id="company-4"><span>In the full lab, inspect the H: home drive on a sample user and compare it with the correct share on the file server. Check group permissions and open Welcome.txt. Set a unique password before enabling any sample account.</span></label></li>
+          <li><label><input type="checkbox" id="company-5"><span>Visit <code>http://localhost/</code> inside the web VM. Look for Hilltop. Verify the practice desktop’s domain membership and that all selected readiness checks passed.</span></label></li>
+        </ol>
+        <div class="result"><label><input type="checkbox" id="company-pass"><span><strong>Pass if</strong> the settings appear consistently, all five departments exist and the deployed roles pass their checks.</span></label></div>
       </article>
       <article id="edge">
         <h2>Failure and retry checks</h2>

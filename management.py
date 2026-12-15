@@ -603,11 +603,11 @@ class Manager:
                             if letters:
                                 from winrm_setup import check_letters, used_drive_letters
                                 check_letters(letters,used_drive_letters(p,t,cfg))
-                            controller = None
-                            if 'lab_dns' in selection:
-                                from lab_domain import resolve_controller
-                                controller = resolve_controller(self, p, selection['lab_dns'], t, cfg)
-                            steps=compile_task(selection['item'],selection['params'],controller=controller)
+                            params, controller = selection['params'], None
+                            if 'lab_dns' in selection or 'lab_inputs' in selection:
+                                import lab_handoff
+                                params, controller = lab_handoff.resolve(self, p, selection, t, cfg)
+                            steps=compile_task(selection['item'],params,controller=controller)
                             if track: self.progress.mark(job_id,label,index,completed=False)
                             run_guest(b,cred,steps,log)
                             if track: self.progress.mark(job_id,label,index,completed=True)

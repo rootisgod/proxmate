@@ -154,7 +154,7 @@ function reviewGuestOperation(plan, back, oneOffSource='') {
   const steps = tasks.map((task,i) => {
     const settings = Object.entries(task.params || {}), source = task.source || (i === 0 ? oneOffSource : '');
     return '<li><strong>' + esc(task.name) + '</strong>' + (settings.length ? '<dl class="review-grid">' +
-      settings.map(([k,v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('') + '</dl>' : '') +
+      settings.map(([k,v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(taskValueText(v)) + '</dd>').join('') + '</dl>' : '') +
       (source ? scriptSource({body:source}) : '') + '</li>';
   }).join('');
   const fields = (steps ? '<h3>Script order</h3><ol class="reviewed-scripts">' + steps + '</ol>' : '') +

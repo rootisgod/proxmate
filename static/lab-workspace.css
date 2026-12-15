@@ -201,6 +201,10 @@
 .lab-member-dns { display:flex;align-items:end;flex-wrap:wrap;gap:8px 16px;margin-top:10px }
 #lab-fields .lab-member-dns label { flex:1 1 14rem;margin:0 }
 .lab-member-dns small { flex:2 1 19rem;color:var(--muted);line-height:1.45 }
+.lab-join-group { display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin:14px 0;overflow-wrap:anywhere }
+#lab-fields .lab-join-group label { margin:0;flex:1 1 18rem }
+.lab-join-group small { color:var(--muted);font-weight:400;line-height:1.45 }
+.lab-join-group:has(:checked) { padding:12px 16px;border:1px solid var(--accent-line);border-radius:10px;background:var(--accent-soft) }
 #lab-fields .lab-access label,#lab-fields .lab-placement label { margin:0;align-self:start }
 #lab-fields .lab-access label small { color:var(--muted);font-weight:400;line-height:1.4 }
 #lab-fields .lab-location { border-block-start:1px solid var(--line);padding:4px 0 0;margin-top:10px }
@@ -365,4 +369,69 @@
 @media (max-width:365px) {
   .lab-page-tabs { gap:7px;flex-wrap:wrap }
   .lab-page-tabs button { font-size:.8rem }
+}
+
+/* Input sources and checks in the lab designer */
+.lab-input { min-width:0;display:grid;gap:6px;align-content:start }
+.lab-input>div:first-child { display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;justify-content:space-between }
+.lab-input>div:first-child span { font-weight:550;font-size:14px;line-height:1.35 }
+#lab-fields .lab-input [data-lab-mode] { width:auto;max-width:100%;min-height:32px;margin:0;border-color:var(--button-line);background-color:var(--surface-soft);font-size:13px;color:var(--muted);padding:4px 6px }
+#lab-fields .lab-input [data-lab-mode]:has(option:not([value=fixed]):checked) { border-color:var(--accent-line);background-color:var(--accent-soft);color:var(--accent) }
+#lab-fields .lab-input [data-task-input] { width:100%;margin:0;box-sizing:border-box }
+#lab-fields .lab-input [data-lab-key] { font-size:13px;margin:0;color:var(--muted) }
+#lab-fields .lab-input [data-lab-key] summary { font-weight:450;cursor:pointer;color:var(--muted) }
+#lab-fields .lab-input [data-lab-key] span { font-family:var(--font-code);color:var(--accent) }
+#lab-fields .lab-input [data-lab-key] label { margin:6px 0 }
+.lab-input small,.lab-check-options small { display:block;color:var(--muted);font-size:13px;line-height:1.45;font-weight:400 }
+.lab-check-options { margin-top:16px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface-soft) }
+.lab-check-options summary { font-weight:600;cursor:pointer }
+.lab-check-options summary span { color:var(--muted);margin-left:6px;font-size:13px;font-weight:400 }
+.lab-check-options>div { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:12px;margin:14px 0 }
+#lab-fields .lab-check-options label { align-items:flex-start;line-height:1.4;gap:8px;font-size:14px;margin:0 }
+.lab-check-options input[type=checkbox] { flex:none;margin-top:3px;accent-color:var(--accent) }
+.lab-check-options>label input { margin-bottom:4px }
+#lab-fields .lab-shared { border-color:var(--accent-line);margin-top:4px }
+.lab-shared .form-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px 16px }
+.lab-shared label { min-width:0;overflow-wrap:anywhere }
+.lab-baseline,.lab-practice-note { padding:14px 16px;border:1px solid var(--line);background:var(--surface-soft);border-radius:10px;margin:14px 0 }
+#lab-fields .lab-baseline:has(:checked) { background:var(--accent-soft);border-color:var(--accent-line) }
+#lab-fields .lab-baseline label { margin:0;font-weight:600 }
+#lab-fields :is(.lab-baseline,.lab-practice-note) p,#lab-fields .lab-check-options p { margin:5px 0 0;font-size:14px;color:var(--muted);line-height:1.5 }
+.lab-practice-note { border-left:3px solid var(--blue) }
+.lab-check-labels { font-size:14px;color:var(--muted);overflow-wrap:anywhere }
+.lab-check-labels strong { font-weight:550;color:var(--ink);margin-inline:3px }
+.lab-check-labels .bi { color:var(--accent) }
+
+/* Last check results, separate from build and power state */
+.lab-readiness:empty { display:none }
+.lab-readiness { margin:14px 0;background:var(--surface-soft);border:1px solid var(--line);border-radius:10px;padding:14px }
+.lab-readiness>header,.lab-check-row,.lab-point-status,.lab-check-row>div { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.lab-readiness>header>div { flex:1 1 200px }
+.lab-readiness>header h3 { margin:0;font-size:15px }
+#lab-run .lab-readiness p,.lab-readiness small { margin:6px 0 0;font-size:13px;color:var(--muted);line-height:1.5 }
+.lab-readiness>header { margin-bottom:8px }
+.lab-check-row { padding:9px 0;border-top:1px solid var(--line);gap:6px 14px;font-size:13px }
+.lab-check-row>strong { flex:0 0 100px }
+.lab-check-row>div { flex:1 1 300px }
+.lab-result { display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;color:var(--ink) }
+.lab-result>span { color:var(--muted) }
+.lab-result.passed i { color:var(--success) }
+.lab-result.failed i,.lab-result.failed span { color:var(--danger) }
+.lab-result.failed:has(small) { flex-basis:100% }
+#lab-run .lab-result.failed small { flex-basis:100%;margin:0 0 2px 18px }
+.lab-point-status { border-top:1px solid var(--line);padding-top:10px;font-size:14px;line-height:1.4 }
+.lab-point-status>span:nth-child(2) { flex:1 1 220px }
+.lab-point-status>.bi { color:var(--accent) }
+#lab-fields .lab-readiness button { font-size:13px;padding:7px 11px }
+#lab-fields .lab-readiness [data-reset-lab] { background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent) }
+#lab-fields .lab-readiness [data-reset-lab]:hover { text-decoration:underline }
+.lab-records .pill.stale,#lab-run .pill.stale { background:var(--warning-soft);color:var(--warning) }
+@media (max-width:620px) {
+  .lab-saved-point { flex-wrap:wrap }
+  .lab-saved-point>div { flex-basis:100% }
+  .lab-readiness>header>div { flex-basis:100% }
+  .lab-check-row>div { display:grid;gap:6px }
+  .lab-result>span { margin-left:auto }
+  #lab-run .lab-result.failed small { margin-left:0 }
+  .lab-input>div:first-child { align-items:flex-start }
 }

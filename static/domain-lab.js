@@ -5,14 +5,79 @@ function isDomainChange(id) {
 
 function labDomainDns(machine) {
   if (!machine.dns_sources?.length) return '';
-  const choices = machine.dns_sources.map(key => [key,'Use ' + key + ' for DNS']);
+  const shared = machine.tasks?.some(t => t.run === 'windows-domain-member' && t.with?.domain_name?.shared);
+  const choice = machine.required_dns || (shared && machine.dns_sources.length === 1 ? machine.dns_sources[0] : '');
+  const choices = machine.dns_sources.filter(key => !machine.required_dns || key === choice).map(key => [key,'Use ' + key + ' for DNS']);
   return '<div class="lab-member-dns">' +
-    ws('dns_from','Member DNS',[['','Keep network DNS'],...choices],'') +
-    '<small>Choose the controller if your network can’t resolve the new domain. This replaces IPv4 DNS on the member’s single active adapter. Reserve the controller’s address.</small></div>';
+    ws('dns_from','Member DNS',machine.required_dns ? choices : [['','Keep network DNS'],...choices],choice) +
+    '<small>' + (machine.required_dns ? 'The practice company uses its controller for DNS.' : 'Choose the controller if your network can’t resolve the new domain.') +
+    ' This replaces IPv4 DNS on the member’s single active adapter. Reserve the controller’s address.</small></div>';
+}
+
+// A shared join is a fresh setup prompt. Never source it from a VM login, a pack or the recovery password.
+function bindLabJoinPrompts(machines, rows) {
+  const groups = new Map(), active = new Map();
+  for (const [i,m] of machines.entries()) {
+    if (m.dns_sources?.length !== 1 || m.source.kind !== 'iso' || m.secret_inputs.length !== 1) continue;
+    const dc = m.dns_sources[0], index = machines.findIndex(item => item.key === dc);
+    const join = m.tasks.find(t => t.run === 'windows-domain-member')?.with;
+    const domain = join?.domain_name?.shared;
+    if (!domain || !join.join_user || join.join_password?.prompt !== m.secret_inputs[0].key ||
+        !machines[index]?.tasks?.some(t => t.run === 'windows-domain-controller' && t.with.domain_name?.shared === domain)) continue;
+    const id = JSON.stringify([dc,domain,join.join_user]);
+    if (!groups.has(id)) groups.set(id,{dc,controller:rows[index].querySelector('[name=name]'),user:join.join_user,members:[]});
+    const row = rows[i];
+    groups.get(id).members.push({row,key:m.key,name:row.querySelector('[name=name]'),
+      dns:row.querySelector('[name=dns_from]'),prompt:row.querySelector('[data-prompt]')});
+  }
+  for (const {dc,controller,user,members} of groups.values()) {
+    if (members.length < 2) continue;
+    const box = document.createElement('div');
+    box.className = 'lab-join-group';
+    box.innerHTML = '<label class="check"><input type="checkbox" data-share-join><span></span></label>' +
+      '<label hidden>Join password for ' + esc(user) +
+      '<input type="password" data-join-password autocomplete="new-password" required disabled minlength="12" maxlength="128" placeholder="At least 12 characters">' +
+      '<small></small></label>';
+    members[0].row.before(box);
+    const toggle = box.querySelector('[data-share-join]'), field = box.querySelector('[data-join-password]');
+    const sameController = () => members.every(m => m.dns.value === dc);
+    function update() {
+      box.hidden = !sameController();
+      if (box.hidden) toggle.checked = false;
+      const on = toggle.checked;
+      field.disabled = field.parentElement.hidden = !on;
+      if (!on) field.value = '';
+      for (const {prompt} of members) {
+        prompt.disabled = prompt.parentElement.hidden = on;
+        if (on) {
+          prompt.value = '';
+          active.set(prompt,{field,sameController});
+        } else active.delete(prompt);
+      }
+    }
+    function caption() {
+      box.querySelector('span').textContent = 'Use one join password for ' + members.map(m => m.name.value || m.key).join(', ');
+      box.querySelector('small').textContent = 'Use the domain account on ' + (controller.value || dc) +
+        '. Each machine keeps its own login.';
+    }
+    controller.addEventListener('input',caption);
+    for (const m of members) {
+      m.name.addEventListener('input',caption);
+      m.dns.addEventListener('change',update);
+    }
+    toggle.onchange = update;
+    caption();
+    update();
+  }
+  return input => {
+    const group = active.get(input);
+    if (group && !group.sameController()) throw Error('Check member DNS before using one join password.');
+    return (group?.field || input).value;
+  };
 }
 
 function domainLabAdvice(pack,targets,submitted = false) {
-  const notes = [];
+  const notes = [], members = new Map();
   for (const machine of pack.machines) {
     const name = esc(targets[machine.key]?.name || machine.key);
     if (!submitted && machine.tasks?.some(t => t.run === 'windows-domain-controller')) {
@@ -20,14 +85,19 @@ function domainLabAdvice(pack,targets,submitted = false) {
     }
     if (machine.tasks?.some(t => t.run === 'windows-domain-member')) {
       const dns = targets[machine.key]?.dns_from;
-      const source = dns ? 'Use the verified IPv4 address of <strong>' + esc(targets[dns]?.name || dns) + '</strong> for DNS.' :
-        'The network must already resolve the domain.';
-      notes.push('<strong>' + name + '</strong> · ' + source + ' The join account must be ready before the automatic join.');
+      if (!members.has(dns)) members.set(dns,[]);
+      members.get(dns).push(name);
     }
     if (machine.editable_tasks?.some(t => t.example_id === 'example-win-join')) {
       notes.push('After setup, point <strong>' + name + '</strong> at the controller for DNS. Run <code>Join-LabDomain.ps1</code> as administrator on the member to finish the join.');
     }
   }
+  for (const [dns,names] of members) {
+    const source = dns ? 'Use the verified IPv4 address of <strong>' + esc(targets[dns]?.name || dns) + '</strong> for DNS.' :
+      'The network must already resolve the domain.';
+    notes.push('<strong>' + names.join(', ') + '</strong> · ' + source);
+  }
+  if (members.size && !submitted) notes.push('The join account must be ready before the automatic join.');
   return !notes.length ? '' : '<div role="note" class="lab-domain-note">' + notes.join(' ') +
     ' <a href="/help#domain-lab" target="_blank" rel="noopener">Domain setup guide</a></div>';
 }
@@ -132,8 +202,8 @@ function designDomainLab(catalog,controller,helper,join) {
     $('#lab-next').disabled = $('#lab-setup').disabled = true;
     $('#lab-status').textContent = 'Loading machine settings…';
     try {
-      const [options,recipes] = await Promise.all([api('simple/options').catch(() => null),api('simple/recipes')]);
-      if (labActive(fields)) designLab(catalog,options,recipes,{starter});
+      const [options,recipes,features] = await Promise.all([api('simple/options').catch(() => null),api('simple/recipes'),labFeatures()]);
+      if (labActive(fields)) designLab([...catalog,...features.tasks],options,recipes,{starter,features});
     } catch (error) {
       if (!labActive(fields)) return;
       fields.inert = false;

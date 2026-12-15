@@ -36,7 +36,7 @@ def job_config(payload):
 def target_ids(payload):
     # Only the fields used by this executor establish its scope.
     action=payload['action']
-    if action in ('manage','lab-power','lab-maintenance','guest-updates'):
+    if action in ('manage','lab-power','lab-maintenance','lab-readiness','guest-updates'):
         values=[t['vmid'] for t in payload['plan']['targets']]
     elif action=='lifecycle':
         plan=payload['plan']

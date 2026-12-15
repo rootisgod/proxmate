@@ -476,6 +476,7 @@ class SimpleFlow:
             if 'updated' in credential: execution['build_credential_revision']=credential['updated']
             if plan.get('recipe'): execution['recipe']=plan['recipe']
             if plan.get('temporary'): execution['temporary']=plan['temporary']
+            if lab_run_id and plan.get('capture_baseline'): execution['capture_baseline']=True
             payload=dict(action='simple',server_id=server_id,plan=execution,name=cfg['name'],node=cfg['node'],vmid=cfg['vmid'])
             if lab_run_id: payload['lab_run_id']=lab_run_id
             con.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?)',(ident,'simple','queued',time.time(),time.time(),self.m.encode(payload),'Queued: create, prepare remote access, install software.'))
@@ -512,6 +513,8 @@ class SimpleFlow:
                 current=client.call('GET',vm_path(cfg)+'/config')
             volumes=temporary_vms.allocation(cfg,current)
             self.life.after_provision(cfg,result,job_id,log,extra={'temporary_disks':volumes})
+        elif plan.get('capture_baseline'):
+            self.life.after_provision(cfg,result,job_id,log,extra={'capture_baseline':True})
         else:
             self.life.after_provision(cfg,result,job_id,log)
         self.finish_build(plan,log,job_id)

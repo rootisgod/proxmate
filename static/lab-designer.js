@@ -5,18 +5,19 @@ async function openLabDesigner(packId = null, initialScriptId = null, recipeId =
   const loading = labStep(heading, '<p>Loading machines and scripts…</p>', 'Retry', '', () => openLabDesigner(packId,initialScriptId,recipeId,starter));
   setButtonBusy($('#lab-next'),true);
   try {
-    const [catalog,options,recipes,pack,recipe] = await Promise.all([
+    const [catalog,options,recipes,pack,recipe,features] = await Promise.all([
       api('manage/tasks'),api('simple/options').catch(() => null),api('simple/recipes'),
       packId ? api('simple/labs/packs/' + encodeURIComponent(packId)) : null,
-      recipeId ? api('simple/recipes/' + encodeURIComponent(recipeId) + '/lab-source') : null
+      recipeId ? api('simple/recipes/' + encodeURIComponent(recipeId) + '/lab-source') : null, labFeatures()
     ]);
     if (pack && pack.machines.some(m => (m.editable_tasks || []).length !== (m.tasks || []).length)) {
       throw Error('The step definitions for this pack could not be loaded. Reopen it before editing.');
     }
-    if (starter?.machines.some(m => m.tasks.some(step => !catalog.some(task => task.id === step.id)))) {
+    const available = [...catalog,...features.tasks];
+    if (starter?.machines.some(m => m.tasks.some(step => !available.some(task => task.id === step.id)))) {
       throw Error('A blueprint script is missing. Refresh the dashboard to load the current catalog.');
     }
-    if (labActive(loading)) designLab(catalog,options,recipes,{pack,initialScriptId,recipe,starter});
+    if (labActive(loading)) designLab(available,options,recipes,{pack,initialScriptId,recipe,starter,features});
   } catch (error) {
     if (labActive(loading)) {
       $('#lab-error').textContent = error.message;
@@ -39,7 +40,7 @@ function labDesignStep(title, html, saveLabel, readDraft, validate) {
   return fields;
 }
 
-function designLab(catalog, options, recipes, {pack, initialScriptId, recipe, starter}) {
+function designLab(catalog, options, recipes, {pack, initialScriptId, recipe, starter, features}) {
   const machines = [], guests = (state?.resources || []).filter(g => g.type === 'qemu');
   let sequence = 0, active = null, copying = false;
   const name = pack ? pack.name.slice(0,93) + ' (copy)' : starter?.name || '';
@@ -82,6 +83,8 @@ function designLab(catalog, options, recipes, {pack, initialScriptId, recipe, st
       return true;
     });
 
+  fields.addEventListener('input',syncLabDefaults);
+  fields.addEventListener('change',syncLabDefaults);
   const rail = fields.querySelector('#design-roles'), chooser = fields.querySelector('#design-add-panel');
   function outline() {
     const focusUid = rail.contains(document.activeElement) ? document.activeElement.dataset.chooseRole : '';
@@ -142,7 +145,7 @@ function designLab(catalog, options, recipes, {pack, initialScriptId, recipe, st
     if (machines.length >= 20) throw Error('A lab can include up to 20 machines.');
     const used = new Set(machines.map(m => m.key.value.toLowerCase()));
     const [key] = suggestedLabNames([suggestedName || 'vm'],15,used);
-    const machine = designMachine(++sequence,key,source,catalog,options,outline);
+    const machine = designMachine(++sequence,key,source,catalog,options,outline,features,machines);
     machines.push(machine);
     fields.querySelector('#design-machines').append(machine.area);
     machine.key.oninput = () => { machine.key.setCustomValidity(''); dependencies(); outline(); };
@@ -231,7 +234,7 @@ function designLab(catalog, options, recipes, {pack, initialScriptId, recipe, st
   if (starter) {
     for (const m of starter.machines) {
       const steps = m.tasks.map(({id,params}) => ({item:catalog.find(t => t.id === id),ref:{id},params}));
-      const machine = add({name:m.key,os:m.os,source:m.source,settings:m.settings,steps});
+      const machine = add({name:m.key,os:m.os,source:m.source,settings:m.settings,steps,checks:m.checks});
       for (const parent of machines.filter(other => m.after.includes(other.key.value))) machine.after.add(parent.uid);
     }
     dependencies();selectMachine(machines[0]);
@@ -264,7 +267,7 @@ function designMedia(os, kind, options) {
   });
 }
 
-function designMachine(uid, name, copied, catalog, options, onChange) {
+function designMachine(uid, name, copied, catalog, options, onChange, features, machines) {
   const area = document.createElement('section');
   area.className = 'design-machine';
   const settings = copied.settings || {}, originalOS = copied.os;
@@ -277,7 +280,7 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
     '<button type="button" data-remove-machine>Remove machine</button></div>' +
     '<nav class="design-role-tabs" aria-label="Machine editor"><button type="button" data-role-pane="process">Scripts</button>' +
     '<button type="button" data-role-pane="settings">Settings &amp; order</button></nav>' +
-    '<div class="design-process"><div class="design-step-host"></div></div>' +
+    '<div class="design-process"><div class="design-step-host"></div><div class="design-checks"></div></div>' +
     '<div class="design-settings"><h4>Machine settings</h4>' +
     (existingTarget ? '<p>Choose the exact target VM when deploying this lab.</p>' :
       ['guided','hardware','recipe'].includes(copied.basis) ? '<p>Based on ' + esc(copied.name) + '.</p>' : '') + '<div class="form-grid">' +
@@ -292,12 +295,17 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
   const el = n => area.querySelector('[name="' + n + '"]');
   const key = el('key'), os = el('os'), after = new Set();
   let source = {...initialSource}, editor;
+  const working = () => !existingTarget && (os.value !== originalOS || settings.purpose !== 'template' || source.kind === 'template');
+  const labSources = () => machines.filter(m => after.has(m.uid) && m.linkable && m.key.value)
+    .map(m => ({uid:m.uid,name:m.key.value}));
+  let readChecks = () => copied.checks || [];
   let selected = copied.steps ||
     (copied.tasks || []).map((item,original) => ({item,ref:{original},params:{...item.params}}));
   let stepCount = selected.length;
   let prerequisites = [];
   function updateHeading(requiredRoles = prerequisites) {
     prerequisites = requiredRoles;
+    refreshLabSources(area,labSources());
     area.querySelector('h3').textContent = key.value || 'Unnamed machine';
     const platform = os.value === 'linux' ? 'Linux' : os.value === 'windows' ? 'Windows' : linuxNames[os.value];
     area.querySelector('.design-role-summary').textContent = [intent,platform,prerequisites.length ? 'After ' + prerequisites.join(', ') : 'No prerequisites'].filter(Boolean).join(' · ');
@@ -361,6 +369,7 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
     editions();
     el('source_kind').onchange = () => {
       source = {kind:el('source_kind').value}; sources();
+      area.querySelector('[data-script-search]')?.dispatchEvent(new Event('input'));
       editor?.setOccupied([...(source.kind === 'iso' ? options?.iso_setup_letters || [] : []),...(settings.data_disks || []).map(d => d.letter).filter(Boolean)]);
     };
     el('disk').disabled = source.kind === 'template';
@@ -377,10 +386,16 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
       (initial.purpose === 'template' ? '' : wc('password_login','Require a new guest password at deployment',initial.password_login));
   }
   function scripts() {
+    const checkArea = area.querySelector('.design-checks');
+    if (working() && os.value) {
+      readChecks = labCheckEditor(checkArea,features,os.value,readChecks());
+    } else { checkArea.replaceChildren(); readChecks = () => []; }
     const platform = os.value === 'windows' ? 'windows' : 'linux';
     stepCount = selected.length;
     editor = mountScriptSequence(area.querySelector('.design-step-host'),{
-      catalog:os.value ? catalog : [],authorPlatform:os.value ? platform : null,steps:selected,portable:true,catalogView:'list',
+      catalog:os.value ? catalog : [],labSources,authorPlatform:os.value ? platform : null,
+      compatible:item => item.kind !== 'lab-office' || (working() && source.kind === 'iso'),
+      steps:selected,portable:true,catalogView:'list',
       occupied:[...(source.kind === 'iso' ? options?.iso_setup_letters || [] : []),...(settings.data_disks || []).map(d => d.letter).filter(Boolean)],
       onChange(steps) {
         if (steps.length !== stepCount) { stepCount = steps.length; onChange(); }
@@ -401,7 +416,8 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
     sources(); guestSettings(); scripts(); updateHeading(); onChange();
   };
   sources(); guestSettings(); scripts(); updateHeading(); showPane('process');
-  return {uid,key,area,after,intent,showPane,updateHeading,get stepCount() { return stepCount; },definition() {
+  return {uid,key,area,after,intent,showPane,updateHeading,get linkable() { return working(); },
+    get stepCount() { return stepCount; },definition() {
     const tasks = editor.values();
     const base = {};
     if (tasks.some(s => s.original !== undefined)) {
@@ -432,6 +448,8 @@ function designMachine(uid, name, copied, catalog, options, onChange) {
     if (source.kind !== 'iso') delete portable.ubuntu_install_source;
     const draft = {key:key.value,os:os.value,source:Object.fromEntries(Object.entries(source).filter(([,v]) => v)),
       settings:portable,tasks,...base};
+    const checks = readChecks();
+    if (checks.length) draft.checks = checks;
     return draft;
   }};
 }

@@ -99,9 +99,26 @@ with tempfile.TemporaryDirectory() as tmp:
     generated=bootstrap.windows_script({'management_cidr':'192.0.2.0/24'})
     assert 'Invoke-ProxmateBootstrap' in generated and '__SUBNET__' not in generated
     # Syntax-check actual installed collections without running any task.
+    import lab_checks
+    import lab_office
     import update_tasks
+    from script_library import check_powershell
     for platform in ('windows','linux'):
         tasks=[]
+        for check in lab_checks.catalog() + [dict(id='service:example',platform='both')]:
+            if check['platform'] not in ('both',platform):
+                continue
+            for step in lab_checks.steps(check['id'],platform):
+                if 'ansible.windows.win_powershell' in step:
+                    check_powershell(step['ansible.windows.win_powershell']['script'])
+                tasks.append(step)
+        if platform=='windows':
+            for item in lab_office.CATALOG.values():
+                check_powershell(item['body'])
+                context=dict(Company='Example',DomainName='lab.example.test',ComputerName='guest')
+                if item['id']==lab_office.DIRECTORY:
+                    context.update(Employees=50, FilesHost='files')
+                tasks.extend(compile_task(dict(item,office=context),item.get('defaults',{})))
         for install,reboot in ((False,False),(True,False),(True,True)):
             tasks.extend(getattr(update_tasks,platform)(install,reboot))
         for item in BUILTINS:
@@ -115,7 +132,6 @@ with tempfile.TemporaryDirectory() as tmp:
                 params={'domain':'lab.example.test'}
             steps=compile_task(item,params)
             if item['id'] in ('windows-domain-controller','windows-domain-member','example-win-join'):
-                from script_library import check_powershell
                 for step in steps:
                     if 'ansible.windows.win_powershell' in step:
                         check_powershell(step['ansible.windows.win_powershell']['script'])

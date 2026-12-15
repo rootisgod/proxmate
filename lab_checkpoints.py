@@ -3,6 +3,7 @@ import time
 
 from werkzeug.exceptions import Conflict
 
+import vm_hardware
 import vm_snapshots
 from vm_config import (config_identity, lab_machine_identity, reviewed_target_identity, safe_guest_config,
                        smbios_uuid, vm_path)
@@ -65,15 +66,22 @@ def matches(member, config):
     return member['revision'] in (revision(config),config_identity(config))
 
 
-def prove(client, role, config, record):
+def prove(client, role, config, record, *, reset=False):
     """Match both the actual snapshot and the original creation job at this position."""
     member = record['members'][role['key']]
     name = record['snapshot']
     row = vm_snapshots.find(client,role,name)
     current = vm_snapshots.identity(row)
+    saved = snapshot_config(client,role,name,config)
     if (member['job_id']!=role['job_id'] or member['fingerprint']!=current
-            or not matches(member,snapshot_config(client,role,name,config))):
+            or not matches(member,saved)):
         raise Conflict(f"Checkpoint {name} changed on VM {role['vmid']}. No substitute snapshot is allowed.")
+    if reset:
+        check_config(config)
+        def disks(cfg):
+            return {d['slot']:cfg[d['slot']] for d in vm_hardware.drives(cfg) if d['kind']!='cdrom'}
+        if disks(config)!=disks(saved):
+            raise Conflict(f"Disks changed on VM {role['vmid']}. Check the machine before a manual restore.")
     return current
 
 
@@ -107,3 +115,4 @@ def restored(manager, client, run, target, config, checkpoint):
         manager.put('lab-generations',dict(id=target['job_id'],server_id=run['server_id'],run_id=run['id'],
                     node=target['node'],vmid=target['vmid'],original=build['machine_identity'],
                     identity=identity,checkpoint_id=checkpoint['id'],created=time.time()))
+    return current

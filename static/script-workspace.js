@@ -28,7 +28,7 @@ function scriptSource(item) {
 }
 
 function mountScriptSequence(host, {catalog, steps = [], portable = false, occupied = [], limit = 50,
-                                   authorPlatform, compatible = () => true, collapsed = false,
+                                   authorPlatform, labSources, compatible = () => true, collapsed = false,
                                    onChange, getOccupied, runInputs = false, catalogView = 'compact'}) {
   const selected = steps.map(s => ({item:s.item, ref:{...s.ref}, params:{...s.params}}));
   let letters = occupied, driveStatus = getOccupied ? 'unread' : 'ready';
@@ -57,7 +57,7 @@ function mountScriptSequence(host, {catalog, steps = [], portable = false, occup
   function read() {
     for (const el of stepInputs()) {
       const step = selected[Number(el.dataset.index)];
-      if (!el.hasAttribute('data-script-drive') || driveStatus === 'ready') step.params[el.dataset.taskInput] = paramValue(el);
+      if (!el.hasAttribute('data-script-drive') || driveStatus === 'ready') step.params[el.dataset.taskInput] = labSources ? labInputValue(el) : paramValue(el);
     }
     return selected.map(s => ({
       item:s.item, ref:{...s.ref}, params:Object.fromEntries(Object.keys(s.item.parameters || {})
@@ -105,6 +105,10 @@ function mountScriptSequence(host, {catalog, steps = [], portable = false, occup
         const attrs = 'data-task-input="' + esc(key) + '" data-index="' + i + '"' +
           (runInputs ? ' data-run-param="' + esc(key) + '"' : '') +
           (spec?.type === 'drive' ? ' data-script-drive' : '');
+        if (labSources) {
+          const bound = labInputControl(item,key,caption,scriptInputValue(params,key) ?? scriptInputValue(item.defaults,key),attrs);
+          if (bound) return bound;
+        }
         return '<label>' + esc(caption) + paramControl(spec,scriptInputValue(params,key) ?? scriptInputValue(item.defaults,key),
           attrs,spec?.type === 'drive' && driveStatus !== 'ready' ? [...'DEFGHIJKLMNOPQRSTUVWXYZ'] : letters) + '</label>';
       }).join('');
@@ -118,6 +122,7 @@ function mountScriptSequence(host, {catalog, steps = [], portable = false, occup
     for (const el of list.querySelectorAll('input[type=password]')) {
       el.value = selected[Number(el.dataset.index)].params[el.dataset.taskInput] || '';
     }
+    if (labSources) refreshLabSources(list,labSources());
     if (driveStatus === 'unread') loadDrives();
   }
   function showChoice() {

@@ -21,6 +21,7 @@ import dashboard_backup
 import job_queue
 import lab_power
 import lab_maintenance
+import lab_readiness
 import windows_artifacts
 import winrm_setup
 from provisioning import answer_recorder
@@ -428,6 +429,8 @@ def run_next_job():
         elif payload['action']=='temporary-vm': temporary_vms.execute(manager,payload,log)
         elif payload['action']=='guest-updates': guest_updates.execute(manager,payload['plan'],row['id'],log)
         elif payload['action']=='iso-job': iso_jobs.execute(manager,iso_uploads,payload['plan'],row['id'],log)
+        elif payload['action']=='lab-readiness':
+            lab_readiness.execute(manager,labs.deployment(payload['lab_run_id']),payload['plan'],row['id'],log)
         elif payload['action']=='lab-power':
             lab_power.execute(manager, labs.deployment(payload['lab_run_id']), payload['plan'], log)
         elif payload['action']=='lab-maintenance':
@@ -583,7 +586,7 @@ PINNED_REQUESTS = {
     'troubleshoot_machine', 'guest_update_inventory', 'guest_update_plan',
     'state', 'resources', 'build_console', 'machine_details', 'machine_connect', 'machine_backup', 'backup_inventory',
     'machine_remote_access', 'machine_metrics', 'machine_options', 'discover_drive_letters', 'winrm_review', 'editions', 'options',
-    'guest_recovery_plan', 'lab_plan', 'lab_inspect', 'lab_power_plan', 'lab_import', 'lab_export', 'lab_create_pack',
+    'guest_recovery_plan', 'lab_plan', 'lab_inspect', 'lab_power_plan', 'lab_readiness_plan', 'lab_import', 'lab_export', 'lab_create_pack',
     'lab_machine_source', 'similar_machine_source', 'media_inventory', 'media_verify',
     'iso_usage','iso_plan','iso_chunk','lab_maintenance_plan','lab_insights','snapshots',
 }

@@ -98,6 +98,8 @@ function paramControl(spec,value,attrs,occupied=[],required=true){
   if(kind==='dns_domain')return '<input type="text" autocapitalize="none" spellcheck="false" maxlength="253" placeholder="lab.example.test" '+
     'pattern="(?:[A-Za-z0-9](?:[A-Za-z0-9\\-]{0,61}[A-Za-z0-9])?\\.)+(?![0-9]+$)[A-Za-z0-9](?:[A-Za-z0-9\\-]{0,61}[A-Za-z0-9])?" title="Enter a full domain name such as lab.example.test." '+
     attrs+needed+' value="'+esc(value??'')+'">';
+  if(kind==='company')return '<input type="text" maxlength="48" pattern="[A-Za-z0-9][A-Za-z0-9 .&amp;\\-]{0,47}" placeholder="Pinebrook Works" '+
+    attrs+needed+' value="'+esc(value??'')+'">';
   if(kind==='domain_user')return '<input type="text" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="LabJoin" '+
     'pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}" title="Enter just the account name without the domain." '+attrs+needed+' value="'+esc(value??'')+'">';
   if(kind==='choice'||kind==='drive'){

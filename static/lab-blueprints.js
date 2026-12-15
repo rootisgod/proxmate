@@ -9,7 +9,8 @@ function blueprintCard(item) {
   if (machines.some(m => m.os === 'windows')) sources.push('VirtIO ISO');
   const role = m => '<li><strong>' + esc(m.key) + '</strong> · ' + esc(system(m)) +
     (m.after.length ? ' · after ' + esc(m.after.join(', ')) : '') +
-    '<small>' + m.settings.cores + ' vCPU · ' + m.settings.memory/1024 + ' GiB RAM · ' + m.settings.disk + ' GiB disk</small></li>';
+    '<small>' + m.settings.cores + ' vCPU · ' + m.settings.memory/1024 + ' GiB RAM · ' + m.settings.disk + ' GiB disk' +
+    (m.checks?.length ? ' · ' + m.checks.length + (m.checks.length === 1 ? ' check' : ' checks') : '') + '</small></li>';
   return '<article class="blueprint-card"><header><div><small>' + esc(category) + '</small><h2>' + esc(name) +
     '</h2></div>' + workspaceArtwork(image,'blueprint-art') + '</header><p>' + esc(summary) + '</p>' +
     '<div class="blueprint-totals"><strong>' + machines.length + (machines.length === 1 ? ' VM' : ' VMs') +
@@ -56,7 +57,7 @@ async function showBlueprints(library) {
       const {machines,name} = item.design;
       if (ram.value && machines.reduce((sum,m) => sum + m.settings.memory,0) > Number(ram.value)*1024) return false;
       const text = [name,item.category,item.summary,item.guidance,...machines.map(m =>
-        [m.os,m.key,...m.tasks.flatMap(step => [step.id,...Object.values(step.params)])].join(' '))].join(' ').toLowerCase();
+        [m.os,m.key,...m.tasks.flatMap(step => [step.id,...Object.values(step.params).map(taskValueText)])].join(' '))].join(' ').toLowerCase();
       return words.every(word => text.includes(word));
     });
     library.querySelector('[role=status]').textContent = matches.length + ' of ' + entries.length;

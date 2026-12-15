@@ -21,6 +21,7 @@ LABELS = {
     'auto-shutdown':'Scheduled lab shutdown', 'expire-lab':'Expire and delete lab', 'delete-lab':'Delete lab machines',
     'temporary-shutdown':'Shut down temporary VM', 'temporary-delete':'Delete temporary VM',
     'check-updates':'Check guest updates', 'install-updates':'Install guest updates',
+    'check-lab':'Check lab readiness', 'check-and-save-lab':'Verify lab and save reset point', 'reset-lab':'Reset lab',
     'checkpoint':'Save lab checkpoint','restore-checkpoint':'Restore lab checkpoint','delete-checkpoint':'Delete lab checkpoint',
 }
 
@@ -38,7 +39,7 @@ def public_fields(payload, status):
                     target=targets[0] if len(targets)==1 else {},snapshot_before=plan['snapshot_before'],reboot=plan['reboot'])
     if action=='iso-job':
         return dict(operation=payload['plan']['operation'],target=dict(node=payload['node'],filename=payload['filename']))
-    if action in ('lab-power','lab-maintenance'):
+    if action in ('lab-power','lab-maintenance','lab-readiness'):
         plan = payload['plan']
         return dict(operation=plan['direction'], target=dict(name=plan['name']),
                     lab_run_id=payload['lab_run_id'], server_id=payload['server_id'],

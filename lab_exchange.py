@@ -14,8 +14,11 @@ import yaml
 import diagnostics
 import guest_tasks
 import lab_blueprints
+import lab_checks
 import lab_domain
+import lab_office
 import lab_pack
+import lab_values
 import management
 import operations
 
@@ -153,6 +156,8 @@ def editable_steps(originals):
         tasks.append(dict(name=item.get('name') or item['id'], parameters=parameters,
                                      defaults=public_inputs(item, item.get('defaults', {})),
                                      input_types=types, params=public_inputs(item, step['params'])))
+        if item.get('kind') == 'ansible' and item['id'] not in lab_pack.PUBLISHED_V1:
+            tasks[-1]['lab_linkable'] = True
         # A display hint only. A filename or a title cannot identify a bundled starter.
         for example in guest_tasks.EXAMPLES:
             if all(item.get(key) == example[key] for key in ('platform', 'kind', 'body')):
@@ -177,7 +182,7 @@ def saved_source(manager, ident):
 
 
 def authored_machine(manager, entry):
-    allowed = {'key', 'os', 'source', 'settings', 'after', 'base_job_id', 'base_recipe_id', 'base_pack_id', 'base_role', 'tasks'}
+    allowed = {'key', 'os', 'source', 'settings', 'after', 'base_job_id', 'base_recipe_id', 'base_pack_id', 'base_role', 'tasks', 'checks'}
     if set(entry) - allowed or not {'os', 'source'} <= set(entry):
         raise ValueError('Supply the operating system, portable source and supported machine settings.')
     bases = {'base_job_id', 'base_recipe_id', 'base_pack_id'}.intersection(entry)
@@ -197,7 +202,7 @@ def authored_machine(manager, entry):
                       metadata=pack['manifest'].get('scripts', {}))
     if frozen:
         originals = lab_pack.portable_steps(frozen['machine'], frozen['metadata'], frozen['files'])
-    machine = {k: entry[k] for k in ('os', 'source', 'settings') if k in entry}
+    machine = {k: entry[k] for k in ('os', 'source', 'settings', 'checks') if k in entry}
     metadata, files = {}, {}
     machine['tasks'] = []
     for choice in entry.get('tasks', []):
@@ -212,7 +217,8 @@ def authored_machine(manager, entry):
             item = step['item']
             params = public_inputs(item, step['params'])
         else:
-            item = manager.task(management.word(choice['id'], 'library task ID'))
+            ident = management.word(choice['id'], 'library task ID')
+            item = lab_office.CATALOG.get(ident) or manager.task(ident)
             params = public_inputs(item, item.get('defaults', {}))
         overrides = choice.get('params', {})
         if not isinstance(overrides, dict) or set(overrides) - set(item.get('parameters', {})):
@@ -298,6 +304,7 @@ def assemble(manager, data, machine_source):
 def inspected(record):
     manifest = record['manifest']
     machines = []
+    office = lab_office.layout(manifest['machines'])
     for key in record['order']:
         machine = manifest['machines'][key]
         prompts = {}
@@ -309,8 +316,12 @@ def inspected(record):
         sources = lab_domain.dns_sources(manifest['machines'], machine)
         machines.append(dict(key=key, **machine, editable_tasks=editable_steps(steps),
                              **({'dns_sources': sources} if sources else {}),
+                             **({'required_dns':office[lab_office.DIRECTORY]}
+                                if key in (office.get(lab_office.SHARES),office.get(lab_office.SITE)) else {}),
                              secret_inputs=[dict(key=k, label=v) for k,v in prompts.items()]))
-    return dict(id=record['id'], name=manifest['name'], manifest=manifest, scripts=record['scripts'], machines=machines)
+    defaults = lab_values.definitions(manifest['machines'])
+    return dict(id=record['id'], name=manifest['name'], manifest=manifest, scripts=record['scripts'], machines=machines,
+                **({'values':defaults} if defaults else {}))
 
 
 def pack_records(server_id, manifest, files, raw):
@@ -344,6 +355,11 @@ def register(app, manager):
     @app.get('/api/simple/labs/blueprints')
     def lab_starters():
         return jsonify(lab_blueprints.catalog())
+
+    @app.get('/api/simple/labs/features')
+    def lab_features():
+        return jsonify(tasks=list(lab_office.CATALOG.values()),
+                       checks=lab_checks.catalog(),max_checks=8,service_prefix='service:')
 
     @app.get('/api/simple/labs/packs')
     def lab_packs():
