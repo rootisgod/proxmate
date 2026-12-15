@@ -17,7 +17,8 @@ from vm_config import config_identity, lab_machine_identity, reviewed_target_ide
 
 
 TIMERS = ('auto-shutdown','expire-lab')
-REMOVE = ('delete-lab','expire-lab')
+PARTIAL = ('shutdown-partial','delete-partial')
+REMOVE = ('delete-lab','expire-lab','delete-partial')
 CHECKPOINT = ('restore-checkpoint','delete-checkpoint','reset-lab')
 FIELDS = {
     'checkpoint': {'snapshot','description'},
@@ -25,6 +26,8 @@ FIELDS = {
     'reset-lab': {'checkpoint_id'},
     'delete-checkpoint': {'checkpoint_id'},
     'delete-lab': set(),
+    'shutdown-partial': set(),
+    'delete-partial': {'scope'},
     'auto-shutdown': {'after_hours'},
     'expire-lab': {'after_hours'},
 }
@@ -54,6 +57,10 @@ def settings(manager, run, data):
     if not isinstance(action,str) or action not in FIELDS or set(data)-{'operation'}-FIELDS[action]:
         raise ValueError('Supply the expected lab maintenance operation and settings.')
     options = dict(direction=action,dangerous=action in REMOVE+CHECKPOINT)
+    if action=='delete-partial':
+        if data.get('scope') not in ('failed','all'):
+            raise ValueError('Choose failed machines or all recorded machines for cleanup.')
+        options['scope']=data['scope']
     if action=='checkpoint':
         options.update(vm_snapshots.settings(data),checkpoint_id=uuid.uuid4().hex)
     elif action in CHECKPOINT:
@@ -71,14 +78,22 @@ def settings(manager, run, data):
 
 
 def ordered_roles(run, action):
+    if action in PARTIAL:
+        if run['status'] not in ('failed','interrupted') or run.get('retired_at'):
+            raise Conflict('Partial cleanup requires a failed or interrupted deployment with no active builds.')
+        return run['machines'][::-1]
     roles=lab_power.deployment_roles(run,cleaning=action=='delete-lab')
     if action in REMOVE or action=='auto-shutdown':
         roles=roles[::-1]
     return roles
 
 
-def active_roles(roles, run):
-    return [r for r in roles if r['mode']=='create' and r['key'] not in run.get('removed',[])]
+def active_roles(roles, run, options):
+    active = [r for r in roles if r['mode']=='create' and r['key'] not in run.get('removed',[])]
+    if options['direction'] in PARTIAL:
+        eligible = ('failed','interrupted') if options.get('scope')=='failed' else ('failed','interrupted','succeeded')
+        return [r for r in active if r['owned'] and r['status'] in eligible]
+    return active
 
 
 def inspect_one(client, resources, role, identities, plan, checkpoint):
@@ -87,6 +102,8 @@ def inspect_one(client, resources, role, identities, plan, checkpoint):
     if action in ('restore-checkpoint','delete-lab') and status!='stopped':
         raise Conflict('Shut down the lab first. All created VMs must be stopped for this operation.')
     target={k:role[k] for k in ('key','node','vmid','name','job_id')}
+    if action in PARTIAL:
+        target.update(attempt=role.get('last_attempt'),outcome=role['status'])
     target.update(status=status,machine=lab_machine_identity(cfg),revision=config_identity(cfg),
                   identity=reviewed_target_identity(cfg))
     try:
@@ -112,11 +129,11 @@ def inspect_all(client, roles, identities, plan, checkpoint):
     return [inspect_one(client,resources,role,identities,plan,checkpoint)[0] for role in roles]
 
 
-def describe(role, targets, action):
+def describe(role, targets, action, removed):
     item = {k:role[k] for k in ('key','node','vmid','name')}
     target=targets.get(role['key'])
     if not target:
-        return dict(item,action='existing' if role['mode']=='existing' else 'removed')
+        return dict(item,action='existing' if role['mode']=='existing' else 'removed' if role['key'] in removed else 'keep')
     item.update(status=target['status'],action=action)
     if 'deletion' in target:
         item.update(disks=target['deletion']['disks'],snapshots=target['deletion']['snapshots'])
@@ -127,7 +144,7 @@ def review(manager, run, data):
     options = settings(manager,run,data)
     action = options['direction']
     roles = ordered_roles(run,action)
-    owned = active_roles(roles,run)
+    owned = active_roles(roles,run,options)
     if not owned:
         raise Conflict('There are no remaining machines owned by this deployment.')
     identities=lab_membership.recorded_identities(manager,run,owned)
@@ -142,9 +159,9 @@ def review(manager, run, data):
         lab_power.check_idle(con,manager,targets)
         con.execute('INSERT INTO plans VALUES (?,?,?)',(ident,now,manager.encode(plan)))
     by_key={t['key']:t for t in targets}
-    public={k:options[k] for k in ('dangerous','confirmation','snapshot','description','due') if k in options}
+    public={k:options[k] for k in ('dangerous','confirmation','snapshot','description','due','scope') if k in options}
     return dict(id=ident,expires=now+management.REVIEW_SECONDS,operation=action,server_id=run['server_id'],
-                run_id=run['id'],name=run['name'],machines=[describe(r,by_key,action) for r in roles],**public)
+                run_id=run['id'],name=run['name'],machines=[describe(r,by_key,action,run.get('removed',[])) for r in roles],**public)
 
 
 def confirm(manager, run, data):
@@ -208,7 +225,7 @@ def execute(manager, run, plan, log):
     if (action not in FIELDS or plan['server_id']!=run['server_id'] or plan['lab_run_id']!=run['id'] or
             plan['operation']!='lab-maintenance'):
         raise Conflict('The reviewed maintenance action does not belong to this deployment.')
-    roles=active_roles(ordered_roles(run,action),run)
+    roles=active_roles(ordered_roles(run,action),run,plan)
     identities=lab_membership.recorded_identities(manager,run,roles)
     record=lab_checkpoints.read(manager,run,plan['checkpoint_id']) if action in CHECKPOINT else None
     with lab_power.power_session() as client:
@@ -225,7 +242,9 @@ def execute(manager, run, plan, log):
             require_unchanged(target,live)
             return cfg
 
-        if action in TIMERS or action in ('checkpoint','reset-lab'):
+        if action in TIMERS+PARTIAL or action in ('checkpoint','reset-lab'):
+            if any(t['status']=='running' for t in targets):
+                lab_power.invalidate_tests(manager,run)
             pairs=list(zip(roles,targets))
             if action in ('checkpoint','reset-lab'):
                 pairs.reverse()
@@ -233,8 +252,8 @@ def execute(manager, run, plan, log):
                 if target['status']=='running':
                     checked(role,target)
                     lab_power.change_state(client,role,'shutdown',log)
-            if action=='auto-shutdown':
-                log('All created machines are stopped.')
+            if action in ('auto-shutdown','shutdown-partial'):
+                log('The reviewed machines are stopped.')
                 return
             # Never snapshot or remove the first machine until every VM is down.
             stopped=[dict(t,status='stopped') for t in targets]
@@ -244,7 +263,7 @@ def execute(manager, run, plan, log):
         else:
             stopped=targets
 
-        if action in ('restore-checkpoint','reset-lab') and run.get('readiness'):
+        if action in ('restore-checkpoint','reset-lab') and (run.get('readiness') or run.get('experience')):
             # A partial restore also invalidates any earlier readiness report.
             manager.put('lab-runs',dict(manager.get('lab-runs',run['id']),restored_at=time.time()))
         members={}
@@ -292,4 +311,4 @@ def execute(manager, run, plan, log):
         elif action=='restore-checkpoint':
             log('Checkpoint restored. The lab remains off. Check service dependencies and verify guest logins after startup.')
         elif action in REMOVE:
-            log('Created machines removed. Existing machines, backups, saved credentials and lab definition retained.')
+            log('Reviewed machines removed. Existing machines, backups, saved credentials and lab definition retained.')

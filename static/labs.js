@@ -26,6 +26,18 @@ function labStage(stage, packId) {
   $('#lab-missing').onclick = null;
 }
 
+// Put focus on the first missing acknowledgement before the form becomes inert.
+function labApprovals(message) {
+  return fields => {
+    const missing = fields.querySelector('input[type=checkbox]:not(:checked)');
+    if (!missing) return true;
+    $('#lab-error').textContent = typeof message === 'function' ? message(missing.name) : message;
+    missing.scrollIntoView?.({block:'center'});
+    missing.focus();
+    return false;
+  };
+}
+
 function labStep(title, html, next, progress, submit, validate) {
   const dialog = $('#lab-dialog'), form = $('#lab-form');
   const fields = document.createElement('div');
@@ -74,6 +86,8 @@ function labStep(title, html, next, progress, submit, validate) {
 $('#lab-close').onclick = () => $('#lab-dialog').close();
 $('#lab-dialog').addEventListener('close', () => {
   if ($('#lab-dialog').open) return; // A native close event can arrive after another pack has opened.
+  if (deploymentRoute() && deploymentRoute()===$('#lab-dialog').dataset.route) history.replaceState({},'','#labs/runs');
+  delete $('#lab-dialog').dataset.route;
   $('#lab-form').onsubmit = null;
   labStage(0);
   $('#lab-fields').replaceChildren();
@@ -336,6 +350,10 @@ function mapLab(pack, options, previous = Object.create(null), link = true, prio
     .map(j => j.target?.name)].filter(Boolean).map(name => name.toLowerCase()));
   const names = suggestedLabNames(pack.machines.map(m => m.key),12,new Set(used));
   const cards = pack.machines.map((m,i) => labSetupCard(pack,m,i,options,previous[m.key]?.name || names[i]));
+  const desktopTargets=pack.machines.filter(m=>m.os==='windows'&&m.source.kind!=='existing'&&m.settings?.purpose!=='template'&&!m.settings?.rdp);
+  const desktop=desktopTargets.length?'<div class="lab-desktop-choice">'+wc('lab_desktop','Enable Remote Desktop on '+
+    (desktopTargets.length===1?esc(desktopTargets[0].key):'all new Windows VMs')+' (NLA)',previous[desktopTargets[0].key]?.rdp===true)+
+    '<small>Open desktops in Proxmate on domain or private networks. The console works without RDP.</small></div>':'';
   const repeat=options.repeat;
   const intro=repeat?'<p class="lab-reuse-note">'+(repeat==='clone'?'New names are suggested. ':'The original names are filled in. Resolve any conflicts before review. ')+
     'This creates fresh VMs from the saved lab. No disk contents or previous logins are copied. Check placement and isolate duplicate domains or static addresses.'+
@@ -344,7 +362,8 @@ function mapLab(pack, options, previous = Object.create(null), link = true, prio
     intro+labSharedFields(pack,priorReview.values)+labPracticeNote(pack)+'<div class="lab-mapping"><div class="lab-common"><label class="check" hidden>' +
     '<input type="checkbox" id="lab-share-install">Use the same installer and location for ' +
     (cards.length === 2 ? 'both' : 'all ' + cards.length) + ' machines</label></div>' +
-    cards.join('') + labBaselineChoice(pack,!!priorReview.baseline) + '</div>', 'Review lab', 'Checking machines and local sources…', reviewLab, validate);
+    '<details class="lab-network-choice"></details>' + desktop + cards.join('') +
+    labBaselineChoice(pack,!!priorReview.baseline) + '</div>', 'Review lab', 'Checking machines and local sources…', reviewLab, validate);
   labStage(2,pack.id);
   const rows = [...fields.querySelectorAll('[data-machine-index]')];
   const missing = $('#lab-missing');
@@ -373,6 +392,7 @@ function mapLab(pack, options, previous = Object.create(null), link = true, prio
   }
   missing.onclick = validate;
   const installs = bindLabInstallations(fields,pack.machines,options,previous,refresh,link);
+  const selectedNetwork = bindLabNetwork(fields,pack,options,installs,priorReview.network,refresh);
   rows.forEach((row,i) => {
     const machine = pack.machines[i];
     if (machine.source.kind === 'existing') bindExistingLabTarget(row,machine,options,previous[machine.key]);
@@ -391,6 +411,7 @@ function mapLab(pack, options, previous = Object.create(null), link = true, prio
 
   async function reviewLab(area) {
     const bindings = Object.create(null), secrets = Object.create(null);
+    const network=selectedNetwork();
     for (const [i,row] of rows.entries()) {
       const machine = pack.machines[i];
       const prompts = [...row.querySelectorAll('[data-prompt]')];
@@ -402,6 +423,9 @@ function mapLab(pack, options, previous = Object.create(null), link = true, prio
         continue;
       }
       bindings[machine.key] = {name:row.querySelector('[name=name]').value,...installs.values(i)};
+      if(network?.mode==='dedicated')bindings[machine.key].bridge=network.bridge;
+      if(network?.mode==='isolated'&&machine.os==='windows')bindings[machine.key].management_cidr=network.management+'/32';
+      if (desktopTargets.includes(machine)&&area.querySelector('[name=lab_desktop]').checked) bindings[machine.key].rdp=true;
       const dns = row.querySelector('[name=dns_from]')?.value;
       if (dns) bindings[machine.key].dns_from = dns;
       const login = Object.fromEntries([...row.querySelectorAll('.lab-access [name]:not([name=name])')]
@@ -416,6 +440,7 @@ function mapLab(pack, options, previous = Object.create(null), link = true, prio
     const values = Object.fromEntries(Array.from(area.querySelectorAll('[data-shared-input]'),el => [el.dataset.sharedInput,el.value]));
     const baseline = !!area.querySelector('[name=baseline]')?.checked;
     const review = await api('simple/labs/plan',{pack_id:pack.id,bindings,secrets,
+      ...(network?{network}:{}),
       ...(baseline ? {baseline} : {}),...(Object.keys(values).length ? {values} : {})});
     if (labActive(area)) confirmLab(pack,options,bindings,review,installs.linked());
   }
@@ -451,34 +476,33 @@ function confirmLab(pack, options, bindings, review, link) {
     total('cores') + ' vCPU · ' + total('memory') / 1024 + ' GiB RAM · ' + total('disk') + ' GiB system disks</p>' : '';
   const shared = review.values ? '<p class="lab-capacity">' + Object.entries(review.values).map(([k,v]) =>
     '<strong>' + esc(k.replaceAll('_',' ')) + '</strong> ' + esc(v)).join(' · ') + '</p>' : '';
-  const details = capacity + shared + labPracticeNote(pack) + cards.join('') + domainLabAdvice(pack,bindings);
+  const details = capacity + shared + labNetworkSummary(review.network,review.machines) + labPracticeNote(pack) + cards.join('') + domainLabAdvice(pack,bindings);
+  const networkApproval=review.network?.addresses?wc('network_confirmed',review.network.mode==='isolated'?
+    'Create this private network and reload networking on the node. I’ve arranged the route and checked outbound access.':
+    'I have reserved these addresses outside DHCP and checked reachability from Proxmate.'):'';
   const windows = pack.machines.some(m => m.os === 'windows' && m.source.kind === 'iso');
   const checkpoint = review.baseline ? '<div class="lab-baseline">' + wc('baseline_confirmed','Save the clean reset point ' +
     esc(review.baseline.snapshot) + ' after all checks pass.') + '<p>Approve shutting down all VMs, ' +
     (windows ? 'ejecting and deleting only the generated Windows answer ISOs, ' : '') +
     'taking disk snapshots and starting the lab again. A failed check skips this step.</p></div>' : '';
   const fields = labStep('Review ' + review.name,'<div class="lab-review-summary">' + details + '</div>' +
-    wc('confirmed','Deploy the reviewed lab in the listed order.' + license) + checkpoint +
+    wc('confirmed','Deploy the reviewed lab in the listed order.' + license) + networkApproval + checkpoint +
     (existing ? wc('existing_confirmed','Run the listed scripts on the existing VMs identified above.') : '') +
     (review.dangerous ? wc('risk_confirmed','I reviewed and approve the scripts and sensitive settings in this lab.') : ''),
     'Deploy lab', 'Submitting reviewed lab…', async area => {
       const run = await api('simple/labs/run',{plan_id:review.id,confirmed:area.querySelector('[name=confirmed]').checked,
         ...(existing ? {existing_confirmed:area.querySelector('[name=existing_confirmed]').checked} : {}),
         ...(review.baseline ? {baseline_confirmed:area.querySelector('[name=baseline_confirmed]').checked} : {}),
+        ...(networkApproval?{network_confirmed:area.querySelector('[name=network_confirmed]').checked}:{}),
         risk_confirmed:!!area.querySelector('[name=risk_confirmed]')?.checked});
       if (!labActive(area)) return;
       showLabRun(run,pack);
       await refresh();
-    },area => {
-      const missing = area.querySelector('input[required]:not(:checked)');
-      if (!missing) return true;
-      $('#lab-error').textContent = missing.name === 'existing_confirmed' ? 'Confirm the changes to the listed existing VMs.' :
-        missing.name === 'baseline_confirmed' ? 'Approve the reset point and lab restart or go back to turn it off.' :
-        missing.name === 'risk_confirmed' ? 'Review and approve the scripts and sensitive settings.' : 'Confirm the reviewed deployment before continuing.';
-      missing.scrollIntoView?.({block:'center'});
-      missing.focus();
-      return false;
-    });
+    },labApprovals(name =>
+      name === 'existing_confirmed' ? 'Confirm the changes to the listed existing VMs.' :
+      name === 'network_confirmed' ? 'Check the addresses and routing, then approve the network settings.' :
+      name === 'baseline_confirmed' ? 'Approve the reset point and lab restart or go back to turn it off.' :
+      name === 'risk_confirmed' ? 'Review and approve the scripts and sensitive settings.' : 'Confirm the reviewed deployment before continuing.'));
   for (const input of fields.querySelectorAll('[type=checkbox]')) input.required = true;
   labStage(3);
   $('#lab-edit').onclick = () => mapLab(pack,options,bindings,link,review);
@@ -486,7 +510,8 @@ function confirmLab(pack, options, bindings, review, link) {
 
 function renderLabsWorkspace() {
   let workspace = $('#labs-workspace');
-  const section = {'#labs/blueprints':'blueprints','#labs/runs':'runs'}[location.hash] || 'packs';
+  const selected = deploymentRoute();
+  const section = selected ? 'runs' : {'#labs/blueprints':'blueprints','#labs/runs':'runs'}[location.hash] || 'packs';
   if (!workspace) {
     $('#content').innerHTML = '<div id="labs-workspace"><div class="lab-page-head">' +
       workspaceHeading('Labs','Set up machines together and choose which scripts run first.') +
@@ -509,6 +534,7 @@ function renderLabsWorkspace() {
   }
   if (section !== workspace.dataset.selected) showLabLibrary(workspace,section);
   else if (section !== 'blueprints') loadLabList(section);
+  if (selected && (!$('#lab-dialog').open || $('#lab-dialog').dataset.route!==selected)) openLabRun(selected);
   return true;
 }
 
@@ -587,8 +613,8 @@ function drawLabList(area,kind) {
     '</th><th scope="col">' + (packs ? 'Machines' : 'Status') + '</th><th scope="col">' + (packs ? 'Saved' : 'Started') +
     '</th><th scope="col">Actions</th></tr></thead><tbody>' + rows.map((r,i) =>
       '<tr data-record="' + i + '"><th scope="row">' + (packs?packStar(r):'') + esc(r.name) + (packs?'':labTimerNotice(r)) + '</th><td>' +
-      (packs ? esc(r.machine_count) + (r.machine_count === 1 ? ' machine' : ' machines') : r.retired_at?'<span class="pill">Removed</span>':
-        r.removed?.length?'<span class="pill">Partly removed</span>':'<span class="pill ' + esc(labStatus(r).status) + '">' + esc(labStatus(r).label) + '</span>') +
+      (packs ? esc(r.machine_count) + (r.machine_count === 1 ? ' machine' : ' machines') :
+        r.removed?.length&&!r.retired_at?'<span class="pill">Partly removed</span>':'<span class="pill ' + esc(labStatus(r).status) + '">' + esc(labStatus(r).label) + '</span>') +
       '</td><td>' + esc(new Date(r.created * 1000).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})) +
       '</td><td><div class="lab-row-actions">' + (packs ? '<button type="button" data-pack-action="setup">Set up lab</button>' +
       '<button type="button" data-pack-action="edit">Edit a copy</button><a href="/api/simple/labs/packs/' + encodeURIComponent(r.id) + '/export" download>Download ZIP</a>' :
@@ -599,7 +625,10 @@ function drawLabList(area,kind) {
     const record = rows[Number(button.closest('tr').dataset.record)];
     if (button.dataset.packAction === 'edit') openLabDesigner(record.id);
     else if (button.dataset.packAction === 'setup') openSavedPack(record.id);
-    else openLabRun(record.id);
+    else {
+      history.pushState({},'','#labs/runs/'+encodeURIComponent(record.id));
+      openLabRun(record.id);
+    }
   };
 }
 
@@ -618,6 +647,7 @@ async function openSavedPack(id,saved) {
 }
 
 async function openLabRun(id) {
+  if (deploymentRoute()===id) $('#lab-dialog').dataset.route=id;
   const fields = labStep('Lab deployment', '<p>Loading progress…</p>', 'Retry', '', () => openLabRun(id));
   setButtonBusy($('#lab-next'),true);
   try {
@@ -632,24 +662,34 @@ async function openLabRun(id) {
 }
 
 function showLabRun(run,pack) {
-  const fields = labStep(run.name + ' deployment',
+  if (run.workspace && view==='labs' && deploymentRoute()!==run.id) {
+    history.pushState({},'','#labs/runs/'+encodeURIComponent(run.id));
+    $('#lab-dialog').dataset.route=run.id;
+  }
+  const fields = labStep(run.name + (run.workspace?'':' deployment'),
     '<div id="lab-run"><div class="lab-progress" role="status"></div>' +
-    '<div class="lab-roles"></div><section class="lab-readiness"></section><div class="lab-followup"></div>' +
+    '<div class="lab-recovery"></div><section class="lab-destinations" aria-label="Live machines"></section>' +
+    '<div class="lab-power"></div><section class="lab-experience"></section>' +
+    '<div class="lab-tools"></div><section class="lab-readiness"></section>' +
+    '<div class="lab-deployed-network"></div><div class="lab-followup"></div><details class="lab-history"><summary>Build logs &amp; machine details</summary>' +
+    '<div class="lab-roles"></div>' +
     '<div class="lab-check"><div><h3>Machine details</h3><p>Check identities and preview cleanup.</p></div>' +
-    '<button type="button" id="lab-check-machines">Check machines</button></div><div class="lab-power"></div>' +
-    '<div class="lab-check-status" role="status"></div><div class="lab-tools"></div></div>',
-    'Refresh status', '', () => updateLabRun($('#lab-run')));
+    '<button type="button" id="lab-check-machines">Check machines</button></div>' +
+    '<div class="lab-check-status" role="status"></div></details></div>',
+    'Refresh status', '', () => updateLabRun($('#lab-run'),true));
   const panel = fields.querySelector('#lab-run');
+  panel.querySelector('.lab-history').open=!run.workspace||run.status!=='succeeded';
   panel.dataset.id = run.id;
   const check = panel.querySelector('#lab-check-machines');
   check.onclick = () => withBusyButton(check, () => inspectLabMachines(panel));
   drawLabRun(panel,run);
   const advice = source => {
-    if (labActive(panel) && source.id === run.pack_id) {
+    if (labActive(panel) && !panel._run.removed?.length && source.id === run.pack_id) {
       const targets = Object.fromEntries(run.machines.map(m => [m.key,m]));
       panel.querySelector('.lab-followup').innerHTML = domainLabAdvice(source,targets,true);
     }
   };
+  if (run.removed?.length || run.retired_at) return;
   if (pack) advice(pack);
   else if (run.pack_id) api('simple/labs/packs/' + encodeURIComponent(run.pack_id)).then(advice).catch(() => {
     // Historic deployments can outlive the local definition. Progress is independent of it.
@@ -696,9 +736,12 @@ function labMachineCheck(machine, originalName, run, jobId) {
     (machine.credential_use === 'shared' ? ' · Shared login retained' : '') + '</div>' + consoleLink + '</div>';
 }
 
-function drawLabRun(panel, run) {
-  const revision = JSON.stringify([run.status,run.readiness,run.removed,run.expires_at,run.shutdown_at,...run.machines.map(m => [m.job_id,m.status,m.owned])]);
-  if (panel._revision === revision) return;
+function drawLabRun(panel, run, refreshLive=false) {
+  const revision = JSON.stringify(run);
+  if (panel._revision === revision) {
+    if (refreshLive) return loadLabDestinations(panel,panel._run);
+    return;
+  }
   if (panel._run && panel.querySelector('.lab-check-status').textContent) {
     panel.querySelector('.lab-check-status').textContent = 'Job status changed. Check machines again for a current preview.';
   }
@@ -707,15 +750,24 @@ function drawLabRun(panel, run) {
   const state = labStatus(run);
   panel.dataset.status = state.status;
   drawLabReadiness(panel,run);
+  drawLabExperience(panel,run);
   drawLabPower(panel,run);
   drawLabTools(panel,run);
+  drawDeploymentNetwork(panel,run);
+  drawLabRecovery(panel,run);
   const completed = run.machines.filter(m => m.status === 'succeeded').length;
   const total = run.machines.length;
+  if(run.removed?.length)panel.querySelector('.lab-followup').replaceChildren();
+  const removed=run.removed?.length||0;
+  const outcome=run.retired_at?
+    (removed?'<strong>'+removed+(removed===1?' VM removed':' VMs removed')+'</strong>':''):
+    '<progress aria-label="Successful machines" value="' + completed + '" max="' + total + '"></progress>' +
+    '<strong>' + completed + ' of ' + total + ' succeeded</strong>';
   panel.querySelector('.lab-progress').innerHTML = '<span class="pill ' + esc(state.status) + '">' + esc(state.label) +
-    '</span><progress aria-label="Successful machines" value="' + completed + '" max="' + total + '"></progress>' +
-    '<strong>' + completed + ' of ' + total + ' succeeded</strong>' +
+    '</span>'+outcome+
     (['queued','running','waiting'].includes(state.status) ? '<small>Updates automatically</small>' : '');
   drawLabRoles(panel, run, null);
+  return loadLabDestinations(panel,run);
 }
 
 function drawLabRoles(panel, run, check) {
@@ -731,19 +783,21 @@ function drawLabRoles(panel, run, check) {
       (machine.mode === 'existing' ? ' · Scripts on existing VM' : removed?' · Removed by Proxmate':machine.owned ? ' · Creation recorded' : ' · New build') +
       '</small>' + (pending ? '<p>' + pending + '</p>' : '') + '</div><span class="pill ' + (removed?'':esc(machine.status)) + '">' +
       (removed?'Removed':esc(machine.status)) + '</span>' + (machine.job_id ? '<button type="button" data-log="' + esc(machine.job_id) +
-        '" aria-label="View log for ' + esc(machine.key) + '">View log</button>' : '') + '</div>' +
+        '" aria-label="View log for ' + esc(machine.key) + '">View log</button>' : '') +
+      (machine.last_attempt?'<button type="button" data-log="'+esc(machine.last_attempt)+'">Latest attempt</button>':'') + '</div>' +
+      (machine.previous_jobs||[]).map(id=>'<button type="button" data-log="'+esc(id)+'">Earlier log</button>').join('')+
       (watch && !results.get(machine.key)?.console_url ? vmConsoleLink({job_id:machine.job_id},run.server_id,true).outerHTML : '') +
       (removed?'':labMachineCheck(results.get(machine.key), machine.name, run, machine.job_id)) + '</section>';
   }).join('');
 }
 
-async function updateLabRun(panel) {
+async function updateLabRun(panel,refreshLive=false) {
   if (!panel || panel.dataset.loading) return;
   panel.dataset.loading = 'true';
   try {
     const run = await api('simple/labs/runs/' + encodeURIComponent(panel.dataset.id));
     if (labActive(panel)) {
-      drawLabRun(panel,run);
+      await drawLabRun(panel,run,refreshLive);
       $('#lab-error').textContent = '';
     }
   } catch (error) { if (labActive(panel)) $('#lab-error').textContent = error.message; }

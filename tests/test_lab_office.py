@@ -8,6 +8,7 @@ import pytest
 import guest_tasks
 import lab_blueprints
 import lab_checks
+import lab_experience
 import lab_office
 from test_api import service
 from test_simple_flow import simple_lab
@@ -112,7 +113,7 @@ def test_company_powershell_with_mock_directory_and_smb(tmp_path):
             # Never change a real ACL or resolve an account. Exercise the rule construction on fake SIDs.
             body = body.replace(r'C:\ProxmatePractice',str(tmp_path/'team'))
             body = body.replace('$principal.Translate([Security.Principal.SecurityIdentifier])',
-                                "[Security.Principal.SecurityIdentifier]::new('S-1-5-11')")
+                                "[Security.Principal.SecurityIdentifier]::new((Get-TestSid $team))")
             body = body.replace('$groups[$team].Translate([Security.Principal.NTAccount]).Value', '"LAB\\PM-$team"')
             body = body.replace('[IO.Directory]::CreateDirectory($Path,$acl)', '(New-TestFolder $Path $acl)')
         if ident == lab_office.SITE:
@@ -124,6 +125,27 @@ def test_company_powershell_with_mock_directory_and_smb(tmp_path):
     for check in ('member','domain'):
         task, = lab_checks.steps(check, 'windows', expected_domain='lab.example.test')
         (tmp_path/(check+'.ps1')).write_text(task['ansible.windows.win_powershell']['script'],encoding='utf-8-sig')
+    for key in lab_experience.WINDOWS:
+        case=dict(check=key,label=key,peer='service')
+        practice=dict(domain='lab.example.test',company='Day & Night',files='store')
+        role=dict(platform='windows',expected_domain=practice['domain'],name='dc01')
+        step,=lab_experience.steps(case,role,role,'192.0.2.10',practice)
+        body=step['ansible.windows.win_powershell']['script']
+        if key=='permissions':
+            body=body.replace(r'C:\ProxmatePractice',str(tmp_path/'team'))
+            # Substitute only principal translation. Use the in-memory ACL created by the real setup step.
+            translate='.Translate([Security.Principal.SecurityIdentifier]).Value'
+            body=body.replace('[Security.Principal.NTAccount]::new($Domain,"PM-$team")'+translate,
+                              "(Get-TestSid $team)").replace('[Security.Principal.NTAccount]::new($ace.AccountName)'+translate,
+                                                           "(Get-TestSid ($ace.AccountName.Split('-')[-1]))")
+            assert 'Translate(' not in body
+        if key=='page':
+            body=body.replace('[Net.HttpWebRequest]::Create("http://$Address/")','(New-TestRequest "http://$Address/")')
+            assert 'HttpWebRequest' not in body
+        if key=='file-path':
+            body=body.replace('[Net.Sockets.TcpClient]::new()','(New-TestClient)')
+            assert 'TcpClient' not in body
+        (tmp_path/('test-'+key+'.ps1')).write_text(body,encoding='utf-8-sig')
     harness = Path(__file__).with_name('practice_company_check.ps1').resolve()
     result = subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(harness)],
                             cwd=tmp_path,capture_output=True,text=True,timeout=45)

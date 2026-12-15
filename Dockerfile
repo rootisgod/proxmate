@@ -31,7 +31,8 @@ COPY script_library.py windows_setup.py diagnostics.py reviews.py windows_artifa
 COPY debian_build.py rocky_build.py linux_access.py linux_install.py ubuntu_build.py guided_recipes.py task_recovery.py vm_config.py ./
 COPY lab_blueprints.py lab_exchange.py lab_pack.py lab_runs.py lab_domain.py lab_inspection.py lab_power.py lab_sources.py media_library.py build_credentials.py guest_review.py ./
 COPY lab_maintenance.py lab_checkpoints.py lab_membership.py lab_values.py lab_handoff.py ./
-COPY lab_baseline.py lab_checks.py lab_readiness.py ./
+COPY lab_baseline.py lab_checks.py lab_readiness.py lab_recovery.py lab_workspace.py ./
+COPY lab_network.py lab_sdn.py lab_experience.py ./
 COPY lab_office.py windows-practice-*.ps1 ./
 COPY dashboard_backup.py backup_portable.py backup_coverage.py activity.py ./
 COPY remote_tunnel.py remote_guest.py vm_console.py ./

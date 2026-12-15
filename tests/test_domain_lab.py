@@ -130,6 +130,13 @@ def test_domain_lab_starter_transfers_to_empty_dashboard_with_fresh_logins(simpl
     assert run.status_code == 202
     assert post('/run', dict(confirm, risk_confirmed=True)).json == run.json
     dc, member = [m['job_id'] for m in run.json['machines']]
+    controller,joined = run.json['machines']
+    assert controller['services']==['domain'] and controller['expected_domain']==FOREST
+    assert 'readiness' not in run.json
+    if automatic:
+        assert joined['services']==['member'] and joined['expected_domain']==FOREST
+    else:
+        assert 'services' not in joined
     with app.db() as con:
         assert tuple(con.execute('SELECT * FROM job_dependencies').fetchone()) == (member, dc)
         payload = app.decode_payload(con.execute('SELECT payload FROM jobs WHERE id=?', (member,)).fetchone()[0])

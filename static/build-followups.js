@@ -83,7 +83,7 @@ async function repeatGuidedBuild(recipe,reuse,previous={}){
   bindBuildLogin($('#manage-fields'));
 }
 
-function reviewRemaining(job,target){
+function reviewRemaining(job,target,afterQueue){
   mgDialog('Review remaining tasks','<p role="status" id="recovery-progress">Checking the original machine and its saved connection…</p>',()=>{},'Checking…');
   const progress=$('#recovery-progress');
   $('#manage-submit').disabled=true;
@@ -100,7 +100,9 @@ function reviewRemaining(job,target){
       wc('confirmed','Run the listed tasks on this machine.')+(plan.dangerous?wc('risk_confirmed','I approve the effects of this run.'):''),
       async values=>{
         const run=await api('manage/run',{plan_id:plan.id,confirmed:!!values.confirmed,risk_confirmed:!!values.risk_confirmed});
-        $('#manage-dialog').close();openJobLog(run.id);await refresh();
+        $('#manage-dialog').close();
+        if(afterQueue)await afterQueue();else openJobLog(run.id);
+        await refresh();
       },'Run remaining tasks');
   }).catch(error=>{if(progress.isConnected)progress.textContent=error.message});
 }

@@ -511,6 +511,13 @@ class Manager:
 
     def queue_operation(self, con, plan, job_id, server_id, *, lab_run_id=None):
         if plan.get('operation') not in OPS: raise ValueError('Choose a management operation plan')
+        recovery=plan.get('recovery')
+        if recovery:
+            if con.execute('SELECT 1 FROM jobs WHERE id=?',(job_id,)).fetchone():
+                return {'id':job_id,'url':'/api/jobs/'+job_id}
+            lab_run_id=self.progress.lab_for_retry(con,recovery,server_id)
+            if lab_run_id:
+                vm_actions.idle(self,con,plan['targets'])
         if plan.get('vm_action'):
             if plan['server_id']!=server_id:
                 raise ValueError('The selected server changed. Review again.')
@@ -520,7 +527,7 @@ class Manager:
         payload = {'action': 'manage', 'plan': plan, 'server_id':server_id}
         if lab_run_id:
             payload['lab_run_id']=lab_run_id
-        if plan.get('lab_existing'):
+        if plan.get('lab_existing') or (recovery and lab_run_id):
             if not lab_run_id and not plan.get('recovery'):
                 raise ValueError('Confirm this existing target through its reviewed lab.')
             for target in plan['targets']:
@@ -529,7 +536,10 @@ class Manager:
                     raise ValueError('The guest login or connection changed after review. Review the lab again.')
         inserted=con.execute('INSERT OR IGNORE INTO jobs VALUES (?,?,?,?,?,?,?)', (job_id,'manage','queued',time.time(),time.time(),self.encode(payload),'Queued reviewed '+plan['operation']+' operation.'))
         if inserted.rowcount and plan['operation']=='tasks':
-            if plan.get('recovery'): self.progress.claim(con,job_id,plan,server_id)
+            if recovery:
+                self.progress.claim(con,job_id,plan,server_id)
+                if lab_run_id:
+                    con.execute('INSERT INTO lab_jobs VALUES (?,?)',(job_id,lab_run_id))
             self.progress.initialize(con,job_id,plan,server_id)
         return {'id': job_id, 'url': '/api/jobs/'+job_id}
 

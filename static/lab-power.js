@@ -63,13 +63,6 @@ async function reviewLabPower(run,operation){
       navigateWorkspace('jobs');
       openJobLog(job.id,verb+' lab');
       await refresh();
-    },area=>{
-      const confirm=area.querySelector('[name=confirmed]');
-      if(confirm.checked)return true;
-      $('#lab-error').textContent='Confirm the listed power changes before continuing.';
-      confirm.scrollIntoView?.({block:'center'});
-      confirm.focus();
-      return false;
-    });
+    },labApprovals('Confirm the listed power changes before continuing.'));
   fields.querySelector('[data-power-back]').onclick=back;
 }

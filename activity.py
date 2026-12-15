@@ -13,6 +13,9 @@ ACTIVE = ('queued', 'running', 'waiting')
 ATTENTION = ('failed', 'interrupted', 'blocked')
 FILTERS = {'all': (), 'active': ACTIVE, 'attention': ATTENTION}
 LABELS = {
+    'shutdown-partial':'Shut down partial lab', 'delete-partial':'Clean up incomplete lab', 'lab-setup':'Retry guest setup',
+    'lab-network':'Create lab network','remove-network':'Remove lab network',
+    'test-lab':'Test my lab',
     'simple': 'Build machine', 'tasks': 'Run scripts', 'readiness': 'Check connection',
     'linux-template': 'Create Linux template', 'convert-template': 'Convert to template',
     'upload-iso': 'Copy ISO', 'ansible': 'Ansible playbook', 'finish-setup': 'Finish setup',
@@ -29,6 +32,13 @@ LABELS = {
 def public_fields(payload, status):
     """Shared projection for legacy jobs, single-job detail and paged history."""
     action = payload['action']
+    if action=='lab-network':
+        return dict(operation='remove-network' if payload.get('remove') else 'lab-network',
+                    target=dict(name=payload['name'],node=payload['network']['node']),
+                    lab_run_id=payload['lab_run_id'],server_id=payload['server_id'])
+    if action=='lab-setup':
+        return dict(operation=action,target={k:payload[k] for k in ('node','vmid','name')},
+                    lab_run_id=payload['lab_run_id'],server_id=payload['server_id'])
     if action=='temporary-vm':
         return dict(operation='temporary-'+payload['operation'], server_id=payload['server_id'],
                     target={k:payload[k] for k in ('node','vmid','name')})
@@ -39,7 +49,7 @@ def public_fields(payload, status):
                     target=targets[0] if len(targets)==1 else {},snapshot_before=plan['snapshot_before'],reboot=plan['reboot'])
     if action=='iso-job':
         return dict(operation=payload['plan']['operation'],target=dict(node=payload['node'],filename=payload['filename']))
-    if action in ('lab-power','lab-maintenance','lab-readiness'):
+    if action in ('lab-power','lab-maintenance','lab-readiness','lab-experience'):
         plan = payload['plan']
         return dict(operation=plan['direction'], target=dict(name=plan['name']),
                     lab_run_id=payload['lab_run_id'], server_id=payload['server_id'],

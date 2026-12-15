@@ -455,6 +455,13 @@ class SimpleFlow:
             raise ValueError('A lifetime only applies to a single new VM.')
         credential=plan['credential']
         jobs=[]
+        if 'updated' not in credential:
+            row=con.execute("SELECT value FROM records WHERE kind='credentials' AND id=?",(credential['id'],)).fetchone()
+            if row and lab_run_id:
+                raise ValueError('This build login is already in use. Review the lab again.')
+            if not row:
+                saved=self.m.prepare('credentials',credential)
+                con.execute("INSERT INTO records VALUES ('credentials',?,?)",(saved['id'],self.m.encode(saved)))
         reserved_ids,reserved_names=reserved_targets(con,self.m.decode)
         for i,cfg in enumerate(plan['configs']):
             ident=hashlib.sha256((plan_key+':'+str(i)).encode()).hexdigest()[:32]
@@ -474,15 +481,14 @@ class SimpleFlow:
             execution={k:plan[k] for k in ('tasks','purpose','source','media_identity')}
             execution.update(operation='build '+cfg['name'],config=cfg,edition=plan.get('edition'))
             if 'updated' in credential: execution['build_credential_revision']=credential['updated']
+            # Blocked roles must use the generated login at the originally approved revision.
+            elif lab_run_id: execution['lab_credential_revision']=saved['updated']
             if plan.get('recipe'): execution['recipe']=plan['recipe']
             if plan.get('temporary'): execution['temporary']=plan['temporary']
             if lab_run_id and plan.get('capture_baseline'): execution['capture_baseline']=True
             payload=dict(action='simple',server_id=server_id,plan=execution,name=cfg['name'],node=cfg['node'],vmid=cfg['vmid'])
             if lab_run_id: payload['lab_run_id']=lab_run_id
             con.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?)',(ident,'simple','queued',time.time(),time.time(),self.m.encode(payload),'Queued: create, prepare remote access, install software.'))
-        if 'updated' not in credential and not con.execute('SELECT 1 FROM records WHERE kind=? AND id=?', ('credentials', credential['id'])).fetchone():
-            saved = self.m.prepare('credentials', credential)
-            con.execute('INSERT INTO records VALUES (?,?,?)', ('credentials', saved['id'], self.m.encode(saved)))
         return jobs
 
     def execute(self,plan,log,job_id):
@@ -519,7 +525,7 @@ class SimpleFlow:
             self.life.after_provision(cfg,result,job_id,log)
         self.finish_build(plan,log,job_id)
 
-    def finish_build(self,plan,log,job_id):
+    def finish_build(self,plan,log,job_id,*,attempt_id=None):
         cfg=plan['config']
         tasks=list(plan['tasks'])
         if cfg['kind'] in linux_install.ISO_KINDS:
@@ -541,8 +547,8 @@ class SimpleFlow:
             self.assert_owned(cfg,job_id)
             if plan['purpose']=='template': taskplan['template_build']=job_id
             with diagnostics.stage('guest_tasks',count=len(tasks)):
-                self.m.execute(taskplan,log,job_id)
-            self.life.record_tasks(taskplan,job_id)
+                self.m.execute(taskplan,log,attempt_id or job_id)
+            self.life.record_tasks(taskplan,attempt_id or job_id)
         if plan['purpose']=='template':
             self.finish_template(cfg,job_id,log)
         log('Ready: '+cfg['name']+(' template.' if plan['purpose']=='template' else '. Run more scripts from Operations whenever you need them.'))

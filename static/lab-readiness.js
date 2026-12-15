@@ -1,6 +1,19 @@
 /* Machine creation and the last readiness pass are separate parts of a deployment. */
 function labStatus(run) {
+  if(['queued','running'].includes(run.network_cleanup_status))return {status:run.network_cleanup_status,label:'Removing network'};
+  if(['queued','running'].includes(run.network_status))return {status:run.network_status,label:'Preparing network'};
+  if(['failed','interrupted'].includes(run.network_status))return {status:run.network_status,label:'Check network'};
+  if(run.retired_at){
+    if(labNetworkRemains(run))return {status:'stale',label:'Network remains'};
+    return {status:'retired',label:'Removed'};
+  }
+  if(['queued','running','waiting'].includes(run.experience?.status))return {status:run.experience.status,label:'Testing lab'};
   const report = run.status === 'succeeded' && run.readiness;
+  if(run.experience&&(!report||report.status==='succeeded'&&!report.stale)){
+    if(run.experience.stale)return {status:'stale',label:'Test again'};
+    if(run.experience.status==='succeeded')return {status:'succeeded',label:'Tests passed'};
+    return {status:'failed',label:'Test needs attention'};
+  }
   if (!report) return {status:run.status,label:run.status};
   if (report.stale) return {status:'stale',label:'Recheck needed'};
   const labels = {queued:'Checks queued',running:'Checking lab',waiting:'Waiting for checks',
@@ -42,7 +55,7 @@ function drawLabReadiness(panel, run) {
     '</span>' + (saved && !pending ? '<button type="button" data-reset-lab>Reset lab…</button>' : '') + '</div>' : '';
   area.innerHTML = '<header><div><h3>' + heading + '</h3>' + stamp + '</div>' +
     '<button type="button" data-log="' + esc(report.id) + '" data-job-label="Lab checks">View log</button>' +
-    (!building && !pending ? '<button type="button" data-recheck>Check again…</button>' : '') +
+    (!building && !pending && !run.can_continue ? '<button type="button" data-recheck>Check again…</button>' : '') +
     '</header>' + (note ? '<p>' + note + '</p>' : '') + (building ? '' : rows) + point;
   const reset = area.querySelector('[data-reset-lab]'), recheck = area.querySelector('[data-recheck]');
   if (reset) reset.onclick = () => reviewLabMaintenance(run,{operation:'reset-lab',checkpoint_id:run.baseline.checkpoint_id});
@@ -70,12 +83,11 @@ async function reviewLabChecks(run) {
       wc('confirmed','Run these checks on the listed machines.') + '<button type="button" data-back>Back to deployment</button>',
       'Run checks','Queuing checks…',async fields => {
         if (serverInfo.id !== plan.server_id) throw Error('Reopen this deployment on the original server.');
-        if (!fields.querySelector('[name=confirmed]').checked) throw Error('Confirm the listed machines and checks.');
         const job = await api(path+'run',{plan_id:plan.id,confirmed:true});
         if (!labActive(fields)) return;
         showLabRun({...run,readiness:{id:job.id,status:'queued',results:[],checkpoint_saved:run.readiness.checkpoint_saved}});
         await updateLabRun($('#lab-run'));
-      });
+      },labApprovals('Confirm the listed machines and checks.'));
     area.querySelector('[data-back]').onclick = back;
   } catch (error) {
     if (labActive(loading)) {

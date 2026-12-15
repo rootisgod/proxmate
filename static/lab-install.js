@@ -62,7 +62,7 @@ function labPlacement(host,machine,options,saved,desktop,inspect,refresh) {
   const control = name => host.querySelector('[name="' + name + '"]');
   function summary() {
     location.querySelector('small').textContent = ['node','storage','bridge','management_cidr']
-      .map(name => control(name)?.value).filter(Boolean).join(' · ');
+      .map(name => !control(name)?.disabled && control(name)?.value).filter(Boolean).join(' · ');
   }
   function place(initial) {
     const node = control('node').value;

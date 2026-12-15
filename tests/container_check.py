@@ -100,11 +100,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'Invoke-ProxmateBootstrap' in generated and '__SUBNET__' not in generated
     # Syntax-check actual installed collections without running any task.
     import lab_checks
+    import lab_experience
     import lab_office
     import update_tasks
     from script_library import check_powershell
+    check_powershell(bootstrap.windows_script(dict(management_cidr='192.168.1.2/32',fixed=dict(
+        address='10.77.40.10/24',gateway='10.77.40.1',route='192.168.1.2/32'))))
     for platform in ('windows','linux'):
         tasks=[]
+        practice=dict(domain='lab.example.test',company='Day & Night',files='store')
+        source=dict(platform=platform,expected_domain=practice['domain'])
+        peer=dict(name='service',expected_domain=practice['domain'])
+        for key in (list(lab_experience.WINDOWS)+['intranet'] if platform=='windows' else ['page']):
+            case=dict(check=key,label=key,peer='service')
+            step,=lab_experience.steps(case,source,peer,'192.0.2.10',practice)
+            if platform=='windows':
+                check_powershell(step['ansible.windows.win_powershell']['script'])
+            tasks.append(step)
         for check in lab_checks.catalog() + [dict(id='service:example',platform='both')]:
             if check['platform'] not in ('both',platform):
                 continue

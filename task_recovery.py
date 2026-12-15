@@ -74,6 +74,19 @@ class TaskProgress:
                           completed=row['completed'],remaining=row['total']-row['completed'])
         return plan
 
+    def lab_for_retry(self, con, source, server_id):
+        row = con.execute("""SELECT l.run_id, r.value FROM lab_jobs l LEFT JOIN records r
+                             ON r.kind='lab-runs' AND r.id=l.run_id WHERE l.job_id=?""",
+                          (source['job_id'],)).fetchone()
+        if not row:
+            return None
+        run = self.manager.decode(row['value']) if row['value'] else {}
+        if (run.get('server_id')!=server_id or run.get('retired_at') or not any(
+                f"{r['node']}:{r['vmid']}"==source['target'] and r['key'] not in run.get('removed',[])
+                for r in run['machines'])):
+            raise ValueError('That machine no longer belongs to the original deployment.')
+        return row['run_id']
+
     def claim(self, con, job_id, plan, server_id):
         source = plan['recovery']
         updated = con.execute("""UPDATE task_progress SET successor=?

@@ -4,6 +4,29 @@ import re
 import yaml
 
 
+def fixed_address(value):
+    """Return only canonical IPv4 literals. These are also used in first-boot PowerShell."""
+    try:
+        if not isinstance(value,dict) or set(value)-{'address','gateway','dns','route'}:
+            raise ValueError
+        address=ipaddress.IPv4Interface(value['address'])
+        gateway=ipaddress.IPv4Address(value['gateway'])
+        net=address.network
+        if (net.prefixlen<16 or net.prefixlen>28 or gateway not in net or address.ip==gateway
+                or {net.network_address,net.broadcast_address}.intersection((address.ip,gateway))):
+            raise ValueError
+        result=dict(address=str(address),gateway=str(gateway),
+                    dns=str(ipaddress.IPv4Address(value['dns'])) if value.get('dns') else '')
+        if 'route' in value:
+            route=ipaddress.IPv4Network(value['route'])
+            if route.prefixlen!=32 or route.overlaps(net):
+                raise ValueError
+            result['route']=str(route)
+        return result
+    except (KeyError,ValueError,TypeError):
+        raise ValueError('Invalid fixed guest address, DNS server, route or gateway.') from None
+
+
 def options(value, kind):
     if value is None: return {}
     if not isinstance(value, dict): raise ValueError('Bootstrap options must be an object')
@@ -35,6 +58,12 @@ def options(value, kind):
         seconds=value.get('timeout',1800)
         if isinstance(seconds,bool) or not str(seconds).isdigit() or not 60 <= int(seconds) <= 3600: raise ValueError('Bootstrap timeout must be 60-3600 seconds')
         result['timeout']=int(seconds)
+    if 'fixed' in value:
+        fixed=fixed_address(value['fixed'])
+        if (not result['verify'] or fixed['address'].split('/')[0]!=result['host']
+                or kind=='linux-cloud' and (not fixed['dns'] or 'route' in fixed)):
+            raise ValueError('Check the fixed guest address for verification.')
+        result['fixed']=fixed
     return result
 
 
@@ -65,7 +94,7 @@ def cloud_vendor():
         'runcmd':[['sh','-c','ssh-keygen -A && (systemctl enable --now ssh || systemctl enable --now sshd) && systemctl start qemu-guest-agent && mkdir -p /var/lib/proxmate && printf ready > /var/lib/proxmate/bootstrap-ready']]},sort_keys=False)
 
 
-def cloud_seed(path,username,public_key,hostname):
+def cloud_seed(path,username,public_key,hostname,*,fixed=None):
     """NoCloud media avoids requiring a snippets-enabled Proxmox storage."""
     import io
     import uuid
@@ -73,9 +102,14 @@ def cloud_seed(path,username,public_key,hostname):
     config=yaml.safe_load(cloud_vendor())
     config.update(users=[{'name':username,'groups':['adm','sudo'],'shell':'/bin/bash','sudo':'ALL=(ALL) NOPASSWD:ALL',
                           'lock_passwd':True,'ssh_authorized_keys':public_key.splitlines()}],ssh_pwauth=False)
+    nic={'match':{'name':'e*'},'dhcp4':not fixed}
+    if fixed:
+        network=fixed_address(fixed)
+        nic.update(addresses=[network['address']],routes=[dict(to='0.0.0.0/0',via=network['gateway'])],
+                   nameservers=dict(addresses=[network['dns']]))
     files={'user-data':'#cloud-config\n'+yaml.safe_dump(config),
            'meta-data':yaml.safe_dump({'instance-id':'proxmate-'+uuid.uuid4().hex,'local-hostname':hostname}),
-           'network-config':yaml.safe_dump({'version':2,'ethernets':{'lan':{'match':{'name':'e*'},'dhcp4':True}}})}
+           'network-config':yaml.safe_dump({'version':2,'ethernets':{'lan':nic}})}
     iso=pycdlib.PyCdlib();iso.new(interchange_level=3,joliet=3,rock_ridge='1.09',vol_ident='cidata')
     try:
         for i,(name,body) in enumerate(files.items()):
@@ -91,7 +125,16 @@ def windows_script(config):
     if digest and not re.fullmatch(r'[a-f0-9]{64}',digest): raise ValueError('Invalid guest agent SHA256')
     token=config.get('clone_token','')
     if token and not re.fullmatch('[0-9a-f]{32}',token): raise ValueError('Invalid clone identity token')
-    return Path(__file__).with_name('windows_bootstrap.ps1').read_text(encoding='utf-8').replace('__SUBNET__',subnet).replace('__AGENT_SHA256__',digest).replace('__CLONE_TOKEN__',token)
+    command=''
+    if config.get('fixed'):
+        network=fixed_address(config['fixed'])
+        address,bits=network['address'].split('/')
+        route=network.get('route','0.0.0.0/0')
+        command=(f"Set-ProxmateAddress '{address}' {bits} '{network['gateway']}' "
+                 f"'{route}' '{network['dns']}'")
+    source=Path(__file__).with_name('windows_bootstrap.ps1').read_text(encoding='utf-8')
+    return (source.replace('__SUBNET__',subnet).replace('__AGENT_SHA256__',digest)
+            .replace('__CLONE_TOKEN__',token).replace('# __ADDRESS_PLAN__',command))
 
 
 WINDOWS_COMMAND = r'''powershell.exe -NoProfile -NonI -ExecutionPolicy Bypass -Command "$d=@(Get-CimInstance Win32_CDROMDrive | Where-Object VolumeName -eq 'PROXMATE_SETUP');if($d.Count -ne 1){throw 'Check setup media'};& (Join-Path ($d[0].Drive+'\') 'ProxmateBootstrap.ps1')"'''

@@ -13,11 +13,15 @@ import lab_checks
 import lab_domain
 import lab_inspection
 import lab_maintenance
+import lab_network
 import lab_office
 import lab_pack
 import lab_power
 import lab_readiness
+import lab_recovery
+import lab_sdn
 import lab_values
+import lab_workspace
 import management
 import operations
 
@@ -42,11 +46,16 @@ def machine_draft(key, machine, binding, login):
             allowed.update(('edition', 'edition_identity', 'agent_iso'))
     if os_name == 'windows':
         allowed.add('management_cidr')
+        if machine.get('settings',{}).get('purpose')!='template':
+            allowed.add('rdp')
     fields(binding, allowed, key + ' mapping')
     fields(login, {'inputs', 'password', 'build_credential_id'} if os_name == 'windows' else
            {'inputs', 'linux_password', 'ssh_public_key', 'github_username', 'build_credential_id'}, key + ' login')
     for field, value in binding.items():
-        if field == 'generalized':
+        if field == 'rdp':
+            if type(value) is not bool:
+                raise ValueError('Choose whether to enable Remote Desktop.')
+        elif field == 'generalized':
             if not isinstance(value, bool):
                 raise ValueError('Confirm whether the Windows template was generalized.')
         elif field in ('edition', 'template_id'):
@@ -94,7 +103,7 @@ class LabRuns:
         return guest_review.prepare(self.manager, [target], selections, login, lab_existing=True)
 
     def review(self, data):
-        fields(data, ('pack_id', 'bindings', 'secrets', 'values', 'baseline'), 'lab review')
+        fields(data, ('pack_id', 'bindings', 'secrets', 'values', 'baseline','network'), 'lab review')
         pack_id = management.word(data.get('pack_id'), 'imported lab ID')
         pack = self.manager.get('lab-packs', pack_id)
         server_id = operations.connection_provider.current()['id']
@@ -151,6 +160,10 @@ class LabRuns:
                     cfg, = plan['configs']
                     configs.append(cfg)
                     details.update(lab_checks.reviewed(machine,selections,capture))
+                    if office.get(lab_office.SITE)==key:
+                        details['practice_role']='site'
+                    if machine['os']=='windows':
+                        details['rdp']=summary['rdp']
                     if capture:
                         plan['capture_baseline']=True
                     reviews.append(dict(key=key, after=after, mode=mode, build=plan, **details))
@@ -162,6 +175,7 @@ class LabRuns:
             except ValueError as exc:
                 raise ValueError(key + ': ' + str(exc)) from None
         lab_office.bind(office, reviews)
+        network=lab_network.configure(self.manager,data.get('network',{}),reviews,summaries,inventory,ident,server_id)
         if any(cfg['vmid'] in existing_ids for cfg in configs):
             raise ValueError('An existing target occupied a proposed new VM ID. Review the lab again.')
         dangerous = any(row['plan']['dangerous'] for row in summaries)
@@ -169,14 +183,17 @@ class LabRuns:
                     machines=reviews, dangerous=dangerous, existing=bool(existing_ids))
         if baseline:
             plan['baseline']=baseline
+        if network:
+            plan['network']=network
         with self.manager.db() as con:
             con.execute('INSERT INTO plans VALUES (?,?,?)', (ident, time.time(), self.manager.encode(plan)))
         return dict(id=ident, name=manifest['name'], machines=summaries, dangerous=dangerous, existing=bool(existing_ids),
+                    **({'network':network} if network else {}),
                     **({'baseline':baseline} if baseline else {}),
                     **({'values':values} if values else {}))
 
     def confirm(self, data):
-        fields(data, ('plan_id', 'confirmed', 'risk_confirmed','existing_confirmed','baseline_confirmed'), 'lab confirmation')
+        fields(data, ('plan_id', 'confirmed', 'risk_confirmed','existing_confirmed','baseline_confirmed','network_confirmed'), 'lab confirmation')
         ident = management.word(data.get('plan_id'), 'reviewed lab ID')
         if data.get('confirmed') is not True:
             raise ValueError('Confirm the reviewed machines, source mappings, software and licensing.')
@@ -193,6 +210,8 @@ class LabRuns:
                 raise ValueError('Confirm that the listed tasks will change the selected existing machines.')
             if plan.get('baseline') and data.get('baseline_confirmed') is not True:
                 raise ValueError('Approve the initial checkpoint, Windows answer ISO removal and lab restart.')
+            if plan.get('network',{}).get('addresses') and data.get('network_confirmed') is not True:
+                raise ValueError('Confirm the address plan, routing and any private network changes.')
             if saved:
                 return self.status(con, plan)
             jobs = {}
@@ -212,12 +231,15 @@ class LabRuns:
                 con.executemany('INSERT INTO job_dependencies VALUES (?,?)',
                                 [(job['id'], jobs[p]) for p in row['after']])
                 machines.append(dict(key=key, mode=mode, after=row['after'], name=cfg['name'], node=cfg['node'],
-                                     **{k:row[k] for k in ('dns_from','checks','platform','expected_domain') if k in row},
+                                     **{k:row[k] for k in ('dns_from','checks','services','platform','expected_domain','rdp','address','practice_role') if k in row},
                                      vmid=cfg['vmid'], job_id=job['id'], url=job['url']))
             run = dict(id=ident, server_id=server_id, pack_id=plan['pack_id'], name=plan['name'],
                        dangerous=plan['dangerous'], existing=plan.get('existing', False), created=time.time(), machines=machines)
             if plan.get('baseline'):
                 run['baseline']=plan['baseline']
+            if plan.get('network'):
+                run['network']=plan['network']
+                lab_network.queue(self.manager,con,run)
             lab_readiness.after_builds(self.manager,con,run)
             con.execute("INSERT INTO records VALUES ('lab-runs',?,?)", (ident, self.manager.encode(run)))
             result = self.status(con, run)
@@ -234,19 +256,39 @@ class LabRuns:
                 FROM lab_jobs l JOIN jobs j ON l.job_id=j.id WHERE l.run_id=?""", (run['id'],))}
         for row in run['machines']:
             job = jobs[row['job_id']]
-            status = job['status']
+            current = jobs.get(row.get('setup_job'),job)
+            attempt = lab_recovery.attempt(self.manager,con,run,row,current)
+            if current is not job:
+                attempt.setdefault('last_attempt',current['id'])
+            status = attempt.pop('status',current['status'])
+            if (status in ('failed','interrupted') and row.get('mode','create')=='create' and job['owned']
+                    and not attempt.get('retry') and row['key'] not in run.get('removed',[])):
+                build = con.execute("SELECT value FROM records WHERE kind='builds' AND id=?",(job['id'],)).fetchone()
+                if not self.manager.decode(build['value']).get('bootstrap_verified'):
+                    attempt['retry_setup'] = True
             if status == 'queued' and any(states[p] != 'succeeded' for p in row['after']):
                 status = 'pending'
             states[row['key']] = status
             mode=row.get('mode','create')
-            machines.append(dict(row, mode=mode, status=status, owned=mode=='create' and bool(job['owned'])))
+            machines.append(dict(row, mode=mode, status=status, owned=mode=='create' and bool(job['owned']),**attempt))
         observed = set(states.values())
+        if run.get('network_job'):
+            network_status=jobs[run['network_job']]['status']
+            observed.add(network_status)
+            run=dict(run,network_status=network_status)
+            if run.get('network_cleanup'):
+                run['network_cleanup_status']=jobs[run['network_cleanup']]['status']
         status = 'succeeded' if observed == {'succeeded'} else 'failed'
         for candidate in ('running', 'waiting', 'queued', 'pending', 'failed', 'interrupted'):
             if candidate in observed:
                 status = 'queued' if candidate == 'pending' else candidate
                 break
-        return dict(run, machines=machines, status=status, **lab_readiness.latest(self.manager,con,run,jobs.values()))
+        result = dict(run, machines=machines, status=status, workspace=True,
+                      **lab_readiness.latest(self.manager,con,run,jobs.values()))
+        result.pop('continuations',None)
+        if lab_recovery.can_continue(result):
+            result['can_continue'] = True
+        return result
 
     def history(self, ident=None):
         server_id = operations.connection_provider.current()['id']
@@ -331,6 +373,36 @@ def register(app, manager, simple):
     def lab_setup_hints(ident):
         return jsonify(labs.setup(labs.deployment(ident)))
 
+    @app.post('/api/simple/labs/network')
+    def lab_network_suggestion():
+        data=fields(request.get_json(),('node',),'private network suggestion')
+        node=management.word(data.get('node'),'Proxmox node')
+        return jsonify(node=node,server_id=operations.connection_provider.current()['id'],**lab_sdn.suggest(node))
+
+    @app.post('/api/simple/labs/runs/<ident>/network/plan')
+    def lab_network_removal_plan(ident):
+        fields(request.get_json(),(), 'private network removal')
+        return jsonify(lab_network.removal_review(manager,labs.deployment(ident)))
+
+    @app.post('/api/simple/labs/runs/<ident>/network/run')
+    def lab_network_removal(ident):
+        data=fields(request.get_json(),('plan_id','confirmed','confirmation'),'private network removal')
+        return jsonify(lab_network.removal_confirm(manager,labs.deployment(ident),data)),202
+
+    @app.post('/api/simple/labs/runs/<ident>/continue/plan')
+    def lab_continue_plan(ident):
+        data=fields(request.get_json(), ('setup',), 'continuation review')
+        run=labs.deployment(ident)
+        if 'setup' in data:
+            return jsonify(lab_recovery.review_setup(manager,run,data['setup']))
+        return jsonify(lab_recovery.review(manager,run))
+
+    @app.post('/api/simple/labs/runs/<ident>/continue/run')
+    def lab_continue_run(ident):
+        data=fields(request.get_json(),('plan_id','confirmed','risk_confirmed','existing_confirmed','baseline_confirmed'),
+                    'continuation approval')
+        return jsonify(lab_recovery.confirm(labs,ident,data)),202
+
     @app.post('/api/simple/labs/runs/<ident>/power/plan')
     def lab_power_plan(ident):
         data = fields(request.get_json(), ('operation',), 'lab power review')
@@ -347,8 +419,8 @@ def register(app, manager, simple):
 
     @app.post('/api/simple/labs/runs/<ident>/readiness/plan')
     def lab_readiness_plan(ident):
-        fields(request.get_json(), (), 'lab checks')
-        return jsonify(lab_readiness.review(manager,labs.deployment(ident)))
+        data=fields(request.get_json(), ('mode',), 'lab checks')
+        return jsonify(lab_readiness.review(manager,labs.deployment(ident),data.get('mode','local')))
 
     @app.post('/api/simple/labs/runs/<ident>/readiness/run')
     def lab_readiness_run(ident):
@@ -363,6 +435,31 @@ def register(app, manager, simple):
     def lab_maintenance_run(ident):
         data=fields(request.get_json(),('plan_id','confirmed','risk_confirmed','confirmation'),'lab maintenance confirmation')
         return jsonify(lab_maintenance.confirm(manager,labs.deployment(ident),data)),202
+
+    @app.post('/api/simple/labs/runs/<ident>/workspace')
+    @app.get('/api/simple/labs/runs/<ident>/website')
+    def lab_workspace_access(ident):
+        run=labs.deployment(ident)
+        roles=run['machines']
+        if request.method=='POST':
+            fields(request.get_json(), (), 'lab workspace')
+        else:
+            roles=[r for r in roles if r['job_id']==request.args.get('job_id') and 'web' in lab_checks.services(r)]
+            if len(roles)!=1:
+                raise NotFound('Choose a website in this deployment.')
+        try:
+            result=lab_workspace.inspect(manager,run,roles)
+        except (RuntimeError, RequestException, KeyError, ValueError) as exc:
+            diagnostics.event('lab.workspace_unavailable',**diagnostics.failure(exc))
+            return jsonify(error='Could not refresh the live machines. Check the server connection.'),502
+        if request.method=='POST':
+            return jsonify(result)
+        machine=result['machines'][0]
+        if not machine.get('website'):
+            return jsonify(error='Website unavailable. Refresh the lab and check the VM identity, power and address.'),409
+        response=redirect('http://'+machine['address']+'/')
+        response.headers['Referrer-Policy']='no-referrer'
+        return response
 
     @app.post('/api/simple/labs/runs/<ident>/inspect')
     @app.get('/api/simple/labs/runs/<ident>/console')

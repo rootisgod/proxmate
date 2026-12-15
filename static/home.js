@@ -57,6 +57,29 @@ function homeLaunchers(){
   }).join('')+'</nav>';
 }
 
+async function homeDeployments(section){
+  try{
+    const rows=await api('simple/labs/runs');
+    if(!section.isConnected)return;
+    const runs=rows.filter(r=>r.workspace&&(!r.retired_at||labNetworkRemains(r))&&r.server_id===serverInfo.id).slice(0,3);
+    if(!runs.length)return;
+    section.innerHTML='<div class="home-heading"><h2>Recent labs</h2><a href="#labs/runs">All deployments</a></div>'+
+      runs.map(run=>{
+        const status=labStatus(run);
+        return '<div class="home-row"><a class="home-entry" href="#labs/runs/'+encodeURIComponent(run.id)+'">'+
+          '<span class="home-glyph bi bi-diagram-3" aria-hidden="true"></span><span><strong>'+esc(run.name)+'</strong>'+
+          '<small>'+esc(run.machines.map(m=>m.name).join(' · '))+'</small>'+labTimerNotice(run)+'</span></a>'+
+          '<span class="pill '+esc(status.status)+'">'+esc(status.label)+'</span></div>';
+      }).join('');
+    section.hidden=false;
+  }catch{
+    if(section.isConnected){
+      section.hidden=false;
+      section.innerHTML='<p>Recent labs unavailable. <a href="#labs/runs">Open deployments</a></p>';
+    }
+  }
+}
+
 async function homeSavedPacks(root){
   if(!Object.values(preference('packs')).some(value=>value===true))return;
   try{
@@ -114,7 +137,8 @@ function renderHome(){
       const label=recent.length&&Number.isFinite(item.when)?String(item.kind).toUpperCase()+' · '+new Date(item.when).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
       return homeGuest(g,label);
     }).join('')||'<p>No running VMs. <a href="#create">Create a machine</a></p>')+
-    '</section></div><div><section id="home-timers" class="home-panel panel" hidden></section>'+
+    '</section></div><div><section id="home-deployments" class="home-panel panel" hidden></section>'+
+    '<section id="home-timers" class="home-panel panel" hidden></section>'+
     '<section class="home-panel panel">'+homeActivity()+'</section></div></div>';
   $('#content').replaceChildren(root);
   $('#home-start').onchange=e=>savePreference('preferences',{...preference('preferences'),startHome:e.target.checked});
@@ -124,5 +148,6 @@ function renderHome(){
     if(pack)openSavedPack(pack.dataset.homePack);
   };
   homeSavedPacks(root);
+  homeDeployments($('#home-deployments'));
   homeTimers($('#home-timers'));
 }

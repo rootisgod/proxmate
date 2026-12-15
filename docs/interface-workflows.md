@@ -47,6 +47,12 @@ The embedded script editor uses the selected guest platform. **Edit a copy** bri
 
 **Save lab** stores a portable definition. **Save & set up** also opens the destination form. Matching ISO definitions can share installer and placement choices. Names, logins and prompts remain per machine. Eligible members can opt into the controller's verified address for DNS at deployment. Returning from review keeps non-secret bindings and requests fresh credentials. Only **Deploy lab** submits an approved review. The deployment puts progress, logs and any operator step before independent inspection and power controls.
 
+Keep network choice, approved guest addresses and any Windows desktop override in **Set up lab**. Default to current placement. Show an existing dedicated bridge or offer a new private network only for suitable installers. Keep infrastructure changes and their approvals out of the portable definition.
+
+**Home** and **Labs → Deployments** open the same bookmarkable deployment. Lead with live destinations and usable actions. Keep role logs and the manual cleanup preview available. Preserve completed work on failure. Review guest retries, unstarted roles and partial removal independently. Never treat a retry as approval to start a blocked dependent.
+
+Keep local setup checks separate from **Test my lab…**, which reviews the actual clients, servers and saved logins for an on-demand test. The practice walkthrough explains which steps require an ordinary user. No sample account is enabled automatically.
+
 Both Run scripts and the library shortcut select running VMs with the same searchable picker. It shows hidden selections, clears stale machine identities and leaves the exact targets and step order visible at review.
 
 ## Inventory and deployment controls

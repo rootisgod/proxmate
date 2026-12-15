@@ -178,7 +178,7 @@ function clusterOverview(guests,templates){
 }
 function workspaceRoute(){
   const name=location.hash.slice(1);
-  if(name==='labs/blueprints'||name==='labs/runs')return 'labs';
+  if(name==='labs/blueprints'||name==='labs/runs'||deploymentRoute())return 'labs';
   return Array.from(document.querySelectorAll('#workspace-nav [data-view]')).some(b=>b.dataset.view===name)?name:null;
 }
 
@@ -212,6 +212,8 @@ function navigateWorkspace(name){
 }
 
 window.addEventListener('hashchange',()=>{
+  const lab=$('#lab-dialog');
+  if(lab.open&&lab.dataset.route&&lab.dataset.route!==deploymentRoute())lab.close();
   if(location.hash.startsWith('#machine/')||location.hash==='#content')return;
   view=workspaceRoute()||'machines';
   render();

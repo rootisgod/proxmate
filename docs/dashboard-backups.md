@@ -36,6 +36,10 @@ Lab packs include public shared defaults, symbolic predecessor references, per-r
 
 **Complete recovery data** includes the encrypted deployment reviews, execution context and task checkpoints (including `lab_inputs` and practice settings), the requested `baseline` and role lists in `lab-runs`, the optional `restored_at` marker, `lab-readiness` jobs with dependencies, and `lab-reports` keyed by job ID. Reports retain check IDs, display labels, results, fixed troubleshooting hints and timestamps without guest output. Build evidence includes the expected initial hardware digest and generated Windows answer volume when applicable. The existing complete backup format re-encrypts these records on restore. A missing baseline or report on older deployments grants no automatic work. Restoring a dashboard never reruns these checks or restores a VM snapshot.
 
+The same complete format includes the original and replacement role job IDs, guest setup attempts, continuation reviews, task successors, partial cleanup receipts, the local network plan and its creation and removal jobs, per-role services, address, platform and desktop choices, and user test reviews, jobs and reports. They use the encrypted plan, job and record stores and the existing dependency and lab job tables. Historical runs without these fields remain readable. The live deployment view and walkthrough are derived on demand. Portable exports omit these bindings, attempts, reports and approvals.
+
+The actual SDN zone, switch, subnet, host routes, guest network settings and running sessions belong to the deployment. Restoring a dashboard neither creates nor deletes them. After a restore, verify routing and reconcile the current machines and network with the recorded deployment before approving any action.
+
 The actual ISO files, guest directory, documents, VM disks and Proxmox snapshots are **deployment-owned**. Keep separate guest backups. A reset uses fresh local confirmation and still requires matching creation and checkpoint evidence.
 
 ## Recover the same lab

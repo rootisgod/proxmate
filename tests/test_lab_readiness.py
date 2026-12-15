@@ -267,11 +267,15 @@ def test_readiness_and_baseline_survive_recovery_but_not_portable_import(trainin
     d.initiate()
     d.builds()
     assert d.app.run_next_job()
+    review=d.post(d.root+'/readiness/plan',dict(mode='experience'))
+    job=d.post(d.root+'/readiness/run',dict(plan_id=review['id'],confirmed=True),202)
+    assert d.app.run_next_job()
     expected=d.get()
+    assert expected['experience']['status']=='succeeded'
     assert expected['readiness']['checkpoint_saved']
     upload=export(d.client,d.auth,'full')
     portable,_=dashboard_backup.open_archive(export(d.client,d.auth,'portable'))
-    assert all(word not in str(portable) for word in ('lab-reports',d.report,expected['baseline']['checkpoint_id'],expected['id']))
+    assert all(word not in str(portable) for word in ('lab-reports',d.report,expected['baseline']['checkpoint_id'],expected['id'],job['id']))
     key=d.app.app.secret_key
     other,c,h=destination(tmp_path,monkeypatch)
     assert key!=other.app.secret_key
@@ -279,6 +283,7 @@ def test_readiness_and_baseline_survive_recovery_but_not_portable_import(trainin
     response=c.post(PREFIX+'restore',headers=h,json=dict(**upload,review=proof['review'],confirmed=True,admin_password=ADMIN))
     assert response.status_code==200,response.json
     assert other.manager.get('lab-reports',d.report)['results']==expected['readiness']['results']
+    assert other.manager.get('lab-reports',job['id'])['results']==expected['experience']['results']
     assert not other.server.read()['connected'] and not other.run_next_job()
     assert other.manager.get('lab-checkpoints',expected['baseline']['checkpoint_id'])['run_id']==expected['id']
 
@@ -296,7 +301,9 @@ def test_company_uses_one_domain_through_all_builds_checks_cleanup_and_reset(tra
         request['secrets'][key]=dict(password=secret,inputs={p['key']:secret for p in machine['secret_inputs']})
     request['bindings']['dc01']['name']='primary'
     request['bindings']['files01']['name']='data'
+    request['bindings']['desk01']['rdp']=True
     plan=d.post(LAB+'/plan',request)
+    assert [m['key'] for m in plan['machines'] if m['plan'].get('rdp')]==['desk01']
     d.run=d.post(LAB+'/run',dict(plan_id=plan['id'],confirmed=True,risk_confirmed=True,baseline_confirmed=True),202)
     d.root=LAB+'/runs/'+d.run['id']
     d.base=d.root+'/maintenance'
@@ -308,6 +315,11 @@ def test_company_uses_one_domain_through_all_builds_checks_cleanup_and_reset(tra
     report=result['readiness']
     assert result['status']==report['status']=='succeeded',status(d.app,report['id'])
     assert report['checkpoint_saved'] and len(report['results'])==11
+    workspace=d.post(d.root+'/workspace',{})
+    assert workspace['practice']==dict(company='Orchard',employees=10,domain='orchard.example.test',
+                                       controller='dc01',files='data')
+    assert secret not in str(workspace)
+    assert [m['key'] for m in result['machines'] if m.get('rdp')]==['desk01']
     assert all(row['status']=='passed' for row in report['results'])
     assert secret not in str(result)
     assert len(d.answers)==4 and d.cleaned==['eject','delete-iso']*4
@@ -320,12 +332,34 @@ def test_company_uses_one_domain_through_all_builds_checks_cleanup_and_reset(tra
               if 'Company' in s.get('ansible.windows.win_powershell',{}).get('parameters',{})]
     assert len(contexts)==3 and all(c['Company']=='Orchard' for c in contexts)
     assert contexts[0]['FilesHost']=='data' and contexts[0]['Employees']==10
+    path=d.root+'/readiness'
+    plan=d.post(path+'/plan',dict(mode='experience'))
+    scenarios=plan['scenarios']
+    assert any(t['key']=='desk01' and t['check']=='domain-path' and t['peer']=='dc01' for t in scenarios)
+    assert any(t['key']=='desk01' and t['check']=='intranet' and t['peer']=='web01' for t in scenarios)
+    assert any(t['key']=='desk01' and t['check']=='file-path' and t['peer']=='files01' for t in scenarios)
+    assert {'policy','employee','permissions','desktop'}<={t['check'] for t in scenarios}
+    assert secret not in str(plan)
+    d.checks.clear()
+    job=d.post(path+'/run',dict(plan_id=plan['id'],confirmed=True),202)
+    assert d.app.run_next_job() and not d.app.run_next_job()
+    experience=d.get()['experience']
+    assert experience['id']==job['id'] and experience['status']=='succeeded' and not experience['stale']
+    assert len(experience['results'])==len(scenarios)
+    probes={step['name']:step['ansible.windows.win_powershell'] for steps in d.checks for step in steps}
+    page=probes['Read the company intranet']
+    assert page['parameters']==dict(Address='192.0.2.42',Fqdn='web01.orchard.example.test',
+                                    Company='Orchard',Domain='orchard.example.test',Files='')
+    assert 'Resolve-DnsName' in page['script'] and 'AllowAutoRedirect = $false' in page['script']
+    assert 'Orchard' not in page['script'] and secret not in str(probes)
+    assert d.get()['readiness']==report and len(d.cleaned)==8
     point=result['baseline']['checkpoint_id']
     d.guest_calls.clear()  # From this point the restore must not run guest commands.
     assert d.writes[:4]==[(vmid,'shutdown') for vmid in (305,304,303,302)]
     reset=review(d,'reset-lab',checkpoint_id=point)
     finish(d,confirm(d,reset),'succeeded')
     assert d.get()['readiness']['stale']
+    assert d.get()['experience']['stale']
     assert d.writes[-4:]==[(vmid,'start') for vmid in (302,303,304,305)]
 
 def test_recheck_rejects_login_replaced_after_confirmation_before_guest_access(training):
@@ -346,3 +380,88 @@ def test_recheck_rejects_login_replaced_after_confirmation_before_guest_access(t
     assert [r['status'] for r in observed['results']]==['failed','skipped','passed','passed']
     assert len(d.guest_calls)==len(d.checks)==1 and d.guest_calls[0][0]['vmid']==303
     assert not d.writes
+
+@pytest.mark.parametrize('fault',['none','http','changed','credential','ip','login'])
+def test_client_access_is_a_separate_pinned_review_that_never_runs_against_a_changed_target(training,fault):
+    d=training
+    d.initiate(capture=False)
+    d.builds()
+    assert d.app.run_next_job()
+    before=d.get()['readiness']
+    d.guest_calls.clear()
+    d.checks.clear()
+    path=d.root+'/readiness'
+    d.post(path+'/plan',dict(mode='experience',host='elsewhere'),400)
+    d.post(path+'/plan',dict(mode='invalid'),400)
+    plan=d.post(path+'/plan',dict(mode='experience'))
+    assert [s['check'] for s in plan['scenarios']]==['login','login','page']
+    assert plan['scenarios'][2]['key']=='db' and plan['scenarios'][2]['peer']=='app'
+    assert not d.checks and not d.guest_calls
+    body=dict(plan_id=plan['id'],confirmed=True)
+    d.post(path+'/run',dict(body,confirmed=False),400)
+    if fault=='credential':
+        item=d.app.manager.get('connections','lab:302')
+        d.app.manager.put('connections',dict(item,updated=item['updated']+1))
+        d.post(path+'/run',body,409)
+        assert not d.app.run_next_job()
+        return
+    job=d.post(path+'/run',body,202)
+    assert d.post(path+'/run',body,202)==job
+    if fault=='http':d.error='service'
+    if fault=='changed':d.configs[302]['vmgenid']=str(uuid.uuid4())
+    if fault=='ip':d.mac='02:00:00:00:99:99'
+    if fault=='login':
+        item=d.app.manager.get('connections','lab:303')
+        d.app.manager.put('connections',dict(item,updated=item['updated']+1))
+    assert d.app.run_next_job() and not d.app.run_next_job()
+    result=d.get()
+    report=result['experience']
+    assert result['readiness']==before
+    assert result['status']=='succeeded' and report['status']==('succeeded' if fault=='none' else 'failed')
+    assert not d.writes
+    assert 'Never leak' not in str(report)+str(status(d.app,job['id']))
+    if fault in ('changed','ip','login'):
+        assert not d.checks and report['results'][-1]['status']=='skipped'
+    else:
+        step,=d.checks[0]
+        call=step['ansible.builtin.uri']
+        assert call['url']=='http://192.0.2.40/' and call['follow_redirects']=='none' and not call['use_proxy']
+        assert report['results'][-1]['status']==('passed' if fault=='none' else 'failed')
+    if fault=='none':
+        d.guest_calls.clear()
+        finish(d,confirm(d,review(d,'checkpoint')),'succeeded')
+        assert d.get()['experience']['stale']
+        assert d.get()['readiness']==before
+
+def test_domain_and_iis_steps_offer_peer_tests_without_scheduling_setup_checks(training):
+    d=training
+    design=next(b['design'] for b in lab_blueprints.catalog() if b['id']=='ad-office')
+    design['machines']=[r for r in design['machines'] if r['key']!='files01']
+    for role in design['machines']:
+        role.pop('checks',None)
+    pack=d.post(LAB+'/packs',design,201)
+    secret='Fixture-setup-#123!'
+    request=dict(pack_id=pack['id'],bindings={},secrets={},values=dict(domain='spring.example.test'))
+    for role in pack['machines']:
+        key=role['key']
+        request['bindings'][key]=dict(source=SOURCE,edition=7)
+        request['secrets'][key]=dict(password=secret,inputs={p['key']:secret for p in role['secret_inputs']})
+    plan=d.post(LAB+'/plan',request)
+    d.run=d.post(LAB+'/run',dict(plan_id=plan['id'],confirmed=True,risk_confirmed=True),202)
+    d.root=LAB+'/runs/'+d.run['id']
+    for _ in range(4):
+        due(d.app)
+        assert d.app.run_next_job()
+    run=d.get()
+    assert not d.app.run_next_job() and run['status']=='succeeded' and 'readiness' not in run
+    assert [m['services'] for m in run['machines']]==[['domain'],['member','web']]
+    assert not any(m.get('checks') for m in run['machines'])
+    web=d.post(d.root+'/workspace',{})['machines'][1]
+    assert d.client.get(web['website'],headers=d.auth).location=='http://192.0.2.41/'
+    plan=d.post(d.root+'/readiness/plan',dict(mode='experience'))
+    assert [(t['key'],t['check'],t.get('peer')) for t in plan['scenarios']]==[
+        ('dc01','login',None),('web01','login',None),('dc01','domain',None),
+        ('web01','domain-path','dc01'),('dc01','page','web01')]
+    d.post(d.root+'/readiness/run',dict(plan_id=plan['id'],confirmed=True),202)
+    assert d.app.run_next_job() and d.get()['experience']['status']=='succeeded'
+    assert 'readiness' not in d.get()

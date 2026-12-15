@@ -161,6 +161,12 @@ def change_state(client, role, direction, log):
     log(f'{label} is {DESIRED[direction]}.')
 
 
+def invalidate_tests(manager,run):
+    """A shutdown can invalidate an earlier client test even if a later step fails."""
+    if run.get('experience'):
+        manager.put('lab-runs',dict(manager.get('lab-runs',run['id']),power_changed_at=time.time()))
+
+
 def execute(manager, run, plan, log):
     direction = plan['direction']
     roles = [role for role in ordered_roles(run, direction) if role['mode'] == 'create']
@@ -171,6 +177,8 @@ def execute(manager, run, plan, log):
         if (plan['server_id'] != run['server_id'] or plan['lab_run_id'] != run['id']
                 or checked_targets(client, roles, identities, direction) != plan['targets']):
             raise Conflict('A machine or power state changed after review. Review the deployment again.')
+        if any(t['action']!='unchanged' for t in plan['targets']):
+            invalidate_tests(manager,run)
         for role, target in zip(roles, plan['targets']):
             label = f"{role['name']} (VM {role['vmid']})"
             current = check_target(client, client.resources(), role, identities[role['key']], direction)

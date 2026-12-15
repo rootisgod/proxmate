@@ -93,7 +93,8 @@ function domainLabAdvice(pack,targets,submitted = false) {
     }
   }
   for (const [dns,names] of members) {
-    const source = dns ? 'Use the verified IPv4 address of <strong>' + esc(targets[dns]?.name || dns) + '</strong> for DNS.' :
+    const source = dns ? (submitted?'Automatic DNS via <strong>':'Use the verified IPv4 address of <strong>') +
+      esc(targets[dns]?.name || dns) + (submitted?'</strong>.':'</strong> for DNS.') :
       'The network must already resolve the domain.';
     notes.push('<strong>' + names.join(', ') + '</strong> · ' + source);
   }

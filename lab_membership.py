@@ -88,7 +88,13 @@ def record_removal(manager, con, member):
     removed=updated.setdefault('removed',[])
     if member['key'] not in removed:
         removed.append(member['key'])
-    if not any(m.get('mode','create')=='create' and m['key'] not in removed for m in updated['machines']):
+    def outstanding(role):
+        if role.get('mode','create')!='create' or role['key'] in removed:
+            return False
+        job=con.execute('SELECT status FROM jobs WHERE id=?',(role['job_id'],)).fetchone()
+        # A blocked creation never ran and leaves no machine to remove.
+        return not job or job['status']!='blocked'
+    if not any(outstanding(m) for m in updated['machines']):
         updated['retired_at']=time.time()
     con.execute("UPDATE records SET value=? WHERE kind='lab-runs' AND id=?",(manager.encode(updated),ident))
     for item in list(maintenance_timers.records(manager,con)):

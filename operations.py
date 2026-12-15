@@ -75,9 +75,11 @@ class Proxmox:
                'start','shutdown','clone','template','get-osinfo','get-host-name','file-read','exec','exec-status','network-get-interfaces'}
         operation=leaf if leaf in known else 'other'
         try:
+            # Proxmox rejects request bodies on DELETE, including SDN lock parameters.
+            query = method in ('GET', 'DELETE')
             r = self.session.request(method, self.url + '/api2/json/' + endpoint,
-                                     params=data if method == 'GET' else None,
-                                     data=data if method != 'GET' else None, timeout=60, allow_redirects=False)
+                                     params=data if query else None,
+                                     data=None if query else data, timeout=60, allow_redirects=False)
         except requests.RequestException as exc:
             diagnostics.event('proxmox.error',operation=operation,method=method,elapsed_ms=round((time.monotonic()-start)*1000),**diagnostics.failure(exc))
             raise
@@ -548,7 +550,7 @@ qm set {vmid} {('--ide2 '+storage+':cloudinit') if not d.get('bootstrap',{}).get
         if d.get('bootstrap',{}).get('seed_storage'):
             with tempfile.TemporaryDirectory(prefix='proxmate-seed-') as temp:
                 seed=Path(temp)/f'proxmate-seed-{vmid}-{uuid.uuid4().hex}.iso'
-                cloud_seed(seed,d['username'],d['ssh_key'],d['name'])
+                cloud_seed(seed,d['username'],d['ssh_key'],d['name'],fixed=d['bootstrap'].get('fixed'))
                 volume=upload_generated(p,node,d['bootstrap']['seed_storage'],seed,log)
             script+=f'qm set {vmid} --ide2 {q(volume+",media=cdrom")}\n'
         elif d.get('bootstrap',{}).get('enabled'):
@@ -615,7 +617,12 @@ def execute_flow(d, log):
     for name, capability in [('storage', 'images')] + ([('iso_storage', 'iso')] if d['kind'] != 'linux-cloud' and (d['kind'] == 'windows' or d['source_kind'] == 'local') else []):
         if not any(s['storage'] == d.get(name) and s.get('active') and capability in s.get('content', '').split(',') for s in stores): raise ValueError(f'Choose active {capability} storage')
     networks = p.call('GET', f'nodes/{d["node"]}/network')
-    if not any(n['iface'] == d['bridge'] and n.get('type') == 'bridge' for n in networks): raise ValueError('Choose an existing bridge')
+    if not any(n['iface'] == d['bridge'] and n.get('type') == 'bridge' for n in networks):
+        if not d.get('bootstrap',{}).get('fixed') or not re.fullmatch('pm[0-9a-f]{6}',d['bridge']):
+            raise ValueError('Choose an existing bridge')
+        vnets=p.call('GET',f'nodes/{d["node"]}/network',type='vnet')
+        if not any(n.get('iface')==d['bridge'] and n.get('type')=='vnet' and n.get('active') in (True,1,'1') for n in vnets):
+            raise ValueError('Wait for the reviewed private network to become active on this node.')
     log('Preflight passed: unused VM ID, online node, storage and bridge.')
     if d['kind'] == 'linux-cloud':
         b=d.get('bootstrap',{})

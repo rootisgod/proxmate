@@ -75,7 +75,43 @@ function Test-ProxmateWindowsSetupComplete {
     return $setup.SystemSetupInProgress -eq 0 -and (!$script:CloneToken -or !$setup.OOBEInProgress)
 }
 
+function Set-ProxmateAddress([string]$Address, [int]$Prefix, [string]$Gateway, [string]$Destination, [string]$Dns) {
+    # Only new, single-adapter Windows installations receive this command.
+    $adapters = @(Get-NetAdapter -Physical | Where-Object Status -eq 'Up')
+    if ($adapters.Count -ne 1) { throw 'Expected one connected lab adapter' }
+    $index = $adapters[0].ifIndex
+    $addresses = @(Get-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 -ErrorAction SilentlyContinue)
+    $other = @($addresses | Where-Object { $_.PrefixOrigin -eq 'Manual' -and $_.IPAddress -ne $Address })
+    if ($other.Count) { throw 'The lab adapter already has a different static address' }
+    $current = @($addresses | Where-Object IPAddress -eq $Address)
+    if (!$current.Count) {
+        New-NetIPAddress -InterfaceIndex $index -IPAddress $Address -PrefixLength $Prefix | Out-Null
+    } elseif ($current[0].PrefixLength -ne $Prefix -or $current[0].PrefixOrigin -ne 'Manual') {
+        throw 'The planned address has a different prefix or DHCP lease'
+    }
+    # Windows checks a new address for duplicates asynchronously. Do not issue a
+    # WinRM certificate or install a route while Windows is still checking it.
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        $assigned = Get-NetIPAddress -InterfaceIndex $index -IPAddress $Address
+        if ($assigned.AddressState -eq 'Preferred') { break }
+        if ($assigned.AddressState -eq 'Duplicate') { throw 'Duplicate lab address' }
+        Start-Sleep -Seconds 1
+    }
+    if ($assigned.AddressState -ne 'Preferred') { throw 'The lab address is not ready' }
+    if ($Destination -ne '0.0.0.0/0' -and (Get-NetRoute -InterfaceIndex $index -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue)) {
+        throw 'An offline lab adapter has an unexpected default route'
+    }
+    $routes = @(Get-NetRoute -InterfaceIndex $index -DestinationPrefix $Destination -ErrorAction SilentlyContinue)
+    if (!$routes.Count) {
+        New-NetRoute -InterfaceIndex $index -DestinationPrefix $Destination -NextHop $Gateway | Out-Null
+    } elseif ($routes.Count -ne 1 -or $routes[0].NextHop -ne $Gateway) {
+        throw 'The lab adapter has a different next hop'
+    }
+    if ($Dns) { Set-DnsClientServerAddress -InterfaceIndex $index -ServerAddresses $Dns }
+}
+
 function Enable-ProxmateWinRM {
+    # __ADDRESS_PLAN__
     Set-Service WinRM -StartupType Automatic
     Start-Service WinRM
     if (-not (Test-Path -LiteralPath (Join-Path $script:Root 'winrm-state.json')) -or -not (Get-PSSessionConfiguration -Name Microsoft.PowerShell -ErrorAction SilentlyContinue)) {

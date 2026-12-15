@@ -1,7 +1,8 @@
 """Fixed, guest-local readiness checks. No operator-provided endpoints or commands."""
 import re
 
-from guest_tasks import DOMAIN_CHANGES
+from guest_tasks import DOMAIN_CONTROLLER, DOMAIN_MEMBER
+import lab_office
 
 
 CATALOG = {
@@ -67,16 +68,32 @@ def hint(key):
     }[key]
 
 
+def services(role):
+    return set(role.get('services', ())) | set(role.get('checks', ()))
+
+
 def reviewed(machine, selections, capture):
-    """Pin the intended domain, including when a public default was changed at setup."""
-    checks = machine.get('checks', [])
-    if not checks and not capture:
+    """Pin known services for on-demand tests. Only explicit checks or a baseline schedule a job."""
+    if not working(machine):
         return {}
-    result = dict(checks=['login', *(key for key in checks if key != 'login')], platform=platform(machine))
-    if 'domain' in checks or 'member' in checks:
-        for step in selections:
-            if step['item']['id'] in DOMAIN_CHANGES:
-                result['expected_domain'] = step['params']['domain_name']
+    result = dict(platform=platform(machine))
+    checks = machine.get('checks', [])
+    if checks or capture:
+        result['checks']=['login', *(key for key in checks if key != 'login')]
+    installed=set()
+    for step in selections:
+        task=step['item']['id']
+        if task in (DOMAIN_CONTROLLER,DOMAIN_MEMBER):
+            result['expected_domain']=step['params']['domain_name']
+            installed.add('domain' if task==DOMAIN_CONTROLLER else 'member')
+        elif task==lab_office.DIRECTORY:
+            installed.add('directory')
+        elif task==lab_office.SHARES:
+            installed.add('shares')
+        elif task==lab_office.SITE or (task=='windows-feature' and step['params']['feature'].lower()=='web-server'):
+            installed.add('web')
+    if installed:
+        result['services']=sorted(installed)
     return result
 
 

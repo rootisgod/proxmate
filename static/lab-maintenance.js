@@ -1,5 +1,6 @@
 /* Keep lab actions scoped to one recorded deployment and one frozen review. */
 const labActionText={
+  'shutdown-partial':'Shut down created VMs','delete-partial':'Delete selected VMs',
   'reset-lab':'Reset lab',checkpoint:'Save checkpoint','restore-checkpoint':'Restore checkpoint','delete-checkpoint':'Delete checkpoint',
   'auto-shutdown':'Schedule shutdown','expire-lab':'Schedule expiry','delete-lab':'Delete lab machines'
 };
@@ -151,14 +152,17 @@ function newLabTimer(run){
   show();
 }
 
-function labMaintenanceSummary(plan){
+function labMaintenanceSummary(plan,roles){
   const action=plan.operation;
   const labels={
+    'shutdown-partial':'Shut down if running','delete-partial':'Shut down and delete',keep:'Keep · no change',
     'reset-lab':'Restore and start',checkpoint:'Save checkpoint','restore-checkpoint':'Restore while off','delete-checkpoint':'Remove snapshot',
     'delete-lab':'Permanently delete','expire-lab':'Shut down and delete','auto-shutdown':'Shut down if running',
     existing:'Existing VM · untouched',removed:'Already removed'
   };
   const text={
+    'shutdown-partial':'Shut down only the recorded VMs in this deployment. Existing VMs stay untouched.',
+    'delete-partial':(plan.scope==='failed'?'Keep successful machines. ':'')+'Shut down and permanently delete the marked VMs, disks and snapshots. You will need a new deployment to build them again.',
     checkpoint:'Running VMs shut down in reverse dependency order. Once all are off, Proxmate snapshots each disk and configuration, then restarts the VMs that were running. Memory is excluded.',
     'restore-checkpoint':'Reverts every listed VM’s disks and configuration. Newer changes will be lost. Machines stay off. Check domain controllers, replication partners and time before bringing the lab back online.',
     'reset-lab':'Shuts down the lab in reverse order and discards changes since this checkpoint, including changes to disks and configuration. After every restore succeeds, all restored VMs start in dependency order, including VMs that were off. Verify logins and domain health afterwards. Existing VMs stay untouched.',
@@ -169,9 +173,12 @@ function labMaintenanceSummary(plan){
   };
   const rows=plan.machines.map(m=>{
     const affected=m.action===action;
+    const role=roles.find(r=>r.key===m.key);
+    const label=m.action==='keep'&&!role.owned?
+      (role.status==='blocked'?'Not started':'No creation record'):labels[m.action];
     const details=m.disks?'<small>Disks · '+esc(m.disks.join(', ')||'None')+'</small><small>Snapshots · '+esc(m.snapshots.join(', ')||'None')+'</small>':'';
     return '<li><div><strong>'+esc(m.name)+'</strong><small>'+esc(m.node)+' / VM '+esc(m.vmid)+
-      (m.status?' · '+esc(m.status):'')+'</small>'+details+'</div><span class="'+(affected?'power-change':'')+'">'+esc(labels[m.action])+'</span></li>';
+      (m.status?' · '+esc(m.status):'')+'</small>'+details+'</div><span class="'+(affected?'power-change':'')+'">'+esc(label)+'</span></li>';
   }).join('');
   const when=plan.due?'<p><strong>'+esc(labWhen(plan.due))+'</strong> · Local time</p>':'';
   const point=plan.snapshot?'<p>Checkpoint <strong>'+esc(plan.snapshot)+'</strong>'+(plan.description?' · '+esc(plan.description):'')+'</p>':'';
@@ -180,22 +187,26 @@ function labMaintenanceSummary(plan){
     wc('confirmed','I’ve checked the machines and timing.');
   return '<div class="lab-power-review"><h3>'+esc(plan.name)+'</h3>'+point+when+'<p>'+text[action]+'</p><ol>'+rows+
     '</ol><p>Proxmate stops at the first failure. Earlier changes stay in place. It never forces a shutdown.</p>'+
-    confirm+'<button type="button" data-tools-back>Back to lab tools</button></div>';
+    confirm+'<button type="button" data-tools-back>Back to '+(action.endsWith('-partial')?'deployment':'lab tools')+'</button></div>';
 }
 
 async function reviewLabMaintenance(run,request){
   const action=request.operation,label=labActionText[action];
-  const path=labMaintenancePath(run),back=()=>labTools(run);
-  const loading=labStep(label,'<p role="status">Checking ownership, power and storage on each machine…</p>','Back to lab tools','',back);
+  const partial=action.endsWith('-partial');
+  const path=labMaintenancePath(run),back=()=>partial?openLabRun(run.id):labTools(run);
+  const loading=labStep(label,'<p role="status">Checking ownership, power and storage on each machine…</p>',partial?'Back to deployment':'Back to lab tools','',back);
   let plan;
   try{
     plan=await api(path+'/plan',request);
     if(!labActive(loading))return;
-    const roles=['auto-shutdown','expire-lab','delete-lab'].includes(action)?[...run.machines].reverse():run.machines;
+    const roles=partial||['auto-shutdown','expire-lab','delete-lab'].includes(action)?[...run.machines].reverse():run.machines;
     if(!plan.id||plan.operation!==action||run.id!==plan.run_id||plan.server_id!==serverInfo.id||plan.machines.length!==roles.length||
+      (partial&&(plan.scope!==request.scope||plan.dangerous!==(action==='delete-partial')))||
       !roles.every((role,i)=>{
         const m=plan.machines[i];
-        const expected=role.mode==='existing'?'existing':run.removed?.includes(role.key)?'removed':action;
+        const keep=partial&&(!role.owned||!['failed','interrupted','succeeded'].includes(role.status)||
+          (request.scope==='failed'&&role.status==='succeeded'));
+        const expected=role.mode==='existing'?'existing':run.removed?.includes(role.key)?'removed':keep?'keep':action;
         return m.action===expected&&['key','node','vmid','name'].every(k=>role[k]===m[k]);
       }))throw Error('The deployment or server changed. Reopen this lab and review again.');
   }catch(error){
@@ -208,7 +219,7 @@ async function reviewLabMaintenance(run,request){
     }
     return;
   }
-  const area=labStep('Review · '+label,labMaintenanceSummary(plan),label,'Saving your approval…',async fields=>{
+  const area=labStep('Review · '+label,labMaintenanceSummary(plan,run.machines),label,'Saving your approval…',async fields=>{
     if(plan.server_id!==serverInfo.id)throw Error('Reopen the lab on the original server.');
     const payload={plan_id:plan.id,confirmed:true};
     if(plan.dangerous){

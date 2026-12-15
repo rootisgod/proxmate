@@ -3997,3 +3997,258 @@ test('deployment keeps a failed check distinct from the build and validates rech
     assert.deepEqual(f.errors,[]);
   }finally{f.close()}
 });
+
+test('a deployment opens verified destinations, drops stale access on refresh and can be bookmarked',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const machines=['web','desk','db'].map((key,i)=>({key,name:key,mode:'create',node:'lab',vmid:i+301,owned:true,
+    job_id:'job-'+i,after:[],platform:i===1?'windows':'linux',status:'succeeded',checks:i?['login']:['login','web']}));
+  const run={workspace:true,id:'suite',name:'Example',server_id:f.server.id,status:'succeeded',machines};
+  const root='/api/simple/labs/runs/suite';
+  const access=machines.map((m,i)=>({key:m.key,job_id:m.job_id,identity:'recorded-'+i,reviewed_identity:'check-'+i,
+    platform:m.platform,match:'matched',power:i===2?'stopped':'running',name:m.name,address:'192.0.2.'+(i+10)}));
+  access[0].website=root+'/website?job_id=job-0';
+  const info={id:run.id,server_id:run.server_id,checked_at:2,machines:access,practice:{company:'Test <Ltd>',employees:50,domain:'training.test'}};
+  let calls=0;
+  w.fetch=async(url,opts)=>{
+    const result=data=>({ok:true,json:async()=>structuredClone(data)});
+    if(url===root)return result(run);
+    if(url===root+'/workspace'){
+      calls++;
+      assert.deepEqual(JSON.parse(opts.body),{});
+      assert.equal(opts.headers['X-Proxmate-Server'],run.server_id);
+      return result(info);
+    }
+    return fetch(url,opts);
+  };
+  try{
+    w.location.hash='#labs/runs/suite';
+    await f.settle();await f.settle();
+    assert.equal(calls,1);
+    assert.equal($('.lab-destinations h3').textContent,'Test <Ltd>');
+    assert.equal($('.lab-destinations ltd'),null);
+    const links=()=>[...doc.querySelectorAll('.lab-destinations a')].map(a=>a.getAttribute('href'));
+    assert.equal(links().length,5);
+    assert.equal(links()[0],access[0].website);
+    assert.match(links()[1],/identity=recorded-0&kind=ssh/);
+    assert.match(links()[3],/identity=recorded-1&kind=rdp/);
+    assert.match(links()[4],/run_id=suite&job_id=job-1/);
+    assert.equal($('.lab-history').open,false);
+    delete access[1].address;access[1].address_changed=true;access[1].verified_at=50;
+    machines[1].address='192.0.2.67';
+    await click('#lab-next');
+    assert.equal(links().length,4);
+    assert.match($('.lab-destinations').textContent,/Address changed · expected 192\.0\.2\.67/);
+    access[0].match='changed';access[1].power='stopped';
+    await click('#lab-next');
+    assert.equal(links().length,0);
+    assert.equal($('[data-live-machine=web]'),null);
+    assert.doesNotMatch($('.lab-destinations').textContent,/192\.0\.2/);
+    assert.match($('.lab-destinations').textContent,/Identity changed/);
+    info.server_id='other';
+    await click('#lab-next');
+    assert.match($('.lab-destinations').textContent,/deployment changed/);
+    await click('#lab-close');
+    assert.equal(w.location.hash,'#labs/runs');
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('a partial lab keeps successful VMs, reviews cleanup and continues blocked work with explicit approval',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const machines=['ok','bad','tools'].map((key,i)=>({key,name:key,node:'lab',vmid:i+305,owned:i!==2,
+    job_id:'job-'+i,mode:i===2?'existing':'create',after:i===2?['bad']:[],status:['succeeded','failed','blocked'][i]}));
+  const run={workspace:true,id:'retry',name:'Practice',server_id:f.server.id,status:'failed',machines};
+  const [ok,bad,existing]=machines;
+  bad.retry_setup=true;
+  const root='/api/simple/labs/runs/retry',submissions=[];
+  const plan={id:'next',run_id:run.id,server_id:run.server_id,name:run.name};
+  let mismatch=false;
+  w.fetch=async(url,opts)=>{
+    const result=data=>({ok:true,json:async()=>structuredClone(data)});
+    if(url===root)return result(run);
+    if(!url.startsWith(root+'/'))return fetch(url,opts);
+    const body=JSON.parse(opts.body);
+    if(url===root+'/workspace')return result({...run,machines:machines.map(m=>({...m,match:'unavailable'}))});
+    if(url===root+'/maintenance/plan'){
+      assert.deepEqual(body,{operation:'delete-partial',scope:'failed'});
+      return result({...body,...plan,dangerous:true,confirmation:run.name,machines:[{...existing,action:'existing'},
+        {...bad,action:body.operation,disks:['disk0'],snapshots:[]},{...ok,action:'keep'}]});
+    }
+    if(url===root+'/continue/plan'){
+      if(body.setup)return result({...plan,existing:false,baseline:false,machines:[{...bad,tasks:[{name:'Set up',params:{}}],setup:true}]});
+      return result({...plan,existing:true,baseline:false,machines:[{...existing,vmid:mismatch?800:307,
+        tasks:[{name:'Finish',params:{folder:'User Tools'}}],credential_name:'Verified login'}]});
+    }
+    if(url===root+'/continue/run'){
+      submissions.push(body);
+      return result({...run,status:'queued',can_continue:false,machines:[ok,bad,{...existing,status:'queued'}]});
+    }
+    throw Error(url);
+  };
+  try{
+    await w.openLabRun(run.id);
+    assert.equal($('[data-continue]'),null);
+    await click('[data-partial=failed]');
+    assert.match($('.lab-power-review').textContent,/Keep successful machines/);
+    assert.match($('.lab-power-review').textContent,/Existing VM · untouched/);
+    assert.equal(doc.querySelectorAll('.lab-power-review .power-change').length,1);
+    await click('[data-tools-back]');
+    await click('[data-setup]');
+    assert.match($('.lab-continue').textContent,/Finish setup on original VM/);
+    bad.status='succeeded';delete bad.retry_setup;run.can_continue=true;
+    await click('[data-continue-back]');
+    mismatch=true;
+    await click('[data-continue]');
+    assert.match($('#lab-error').textContent,/deployment changed/);
+    mismatch=false;
+    await click('#lab-next');
+    await click('[data-continue]');
+    assert.match($('.lab-continue').textContent,/Verified login/);
+    assert.match($('.lab-continue').textContent,/folder · User Tools/);
+    await click('.lab-continue [name=confirmed]');
+    await click('.lab-continue [name=risk_confirmed]');
+    await click('#lab-next');
+    assert.equal(submissions.length,0);
+    await click('.lab-continue [name=existing_confirmed]');
+    await click('#lab-next');
+    assert.deepEqual(submissions,[{plan_id:'next',confirmed:true,risk_confirmed:true,existing_confirmed:true}]);
+    assert.equal($('#lab-run').dataset.status,'queued');
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('lab networking keeps default placement and reviews private routes with their own approval',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const change=async(name,value)=>{
+    const item=$('[name='+name+']');
+    item.value=value;item.dispatchEvent(new w.Event('change',{bubbles:true}));await f.settle();
+  };
+  const pack={id:'server',name:'Web lab',scripts:{},machines:[
+    {key:'web',os:'ubuntu',source:{kind:'cloud'},after:[],tasks:[],secret_inputs:[]}
+  ]};
+  const reviews=[],approved=[];
+  const suggestion={node:'pve',management:'192.168.10.2',via:'192.168.10.10',subnet:'10.77.40.0/24',server_id:f.server.id};
+  let stale=true;
+  w.fetch=async(url,opts)=>{
+    const result=data=>({ok:true,json:async()=>structuredClone(data)});
+    if(url.endsWith('/labs/packs/server'))return result(pack);
+    if(url.endsWith('/labs/network')){
+      assert.deepEqual(JSON.parse(opts.body),{node:'pve'});
+      return result({...suggestion,server_id:stale?'wrong':f.server.id});
+    }
+    if(url.endsWith('/labs/plan')){
+      const request=JSON.parse(opts.body);reviews.push(request);
+      const network=request.network?.mode==='isolated'?{...suggestion,...request.network,bridge:'pmabc123',
+        zone:'pzabc123',gateway:'10.77.40.1',addresses:{web:'10.77.40.16'}}:request.network;
+      const machine={name:'web',node:'pve',vmid:222,cores:1,memory:1024,disk:32,storage:'disks',bridge:network?.bridge||'vmbr0'};
+      return result({id:'plan',server_id:f.server.id,name:pack.name,network,machines:[{key:'web',mode:'create',
+        after:[],plan:{os:'ubuntu',machines:[machine],purpose:'vm',notes:[],tasks:[]}}]});
+    }
+    if(url.endsWith('/labs/run')){
+      approved.push(JSON.parse(opts.body));return {ok:false,status:409,json:async()=>({error:'Test only'})};
+    }
+    return fetch(url,opts);
+  };
+  try{
+    await w.openSavedPack('server');
+    assert.equal($('[name=lab_network]').value,'existing');
+    await click('#lab-next');
+    assert.equal(reviews[0].network,undefined);
+    await click('#lab-edit');
+    await change('lab_network','dedicated');await change('lab_bridge','vmbr0');
+    await click('#lab-next');
+    assert.deepEqual(reviews[1].network,{mode:'dedicated',bridge:'vmbr0'});
+    assert.equal(reviews[1].bindings.web.bridge,'vmbr0');
+    assert.equal($('[name=network_confirmed]'),null);
+    await click('#lab-edit');
+    await change('lab_network','isolated');
+    assert.match($('[data-network-note]').textContent,/Server changed/);
+    stale=false;await click('[data-network-note] button');
+    assert.equal($('[name=lab_subnet]').value,suggestion.subnet);
+    assert.ok($('[name=lab_internet]').checked);
+    await change('lab_first','10.77.40.16');await change('lab_dns','192.168.10.1');
+    await click('#lab-next');
+    assert.deepEqual(reviews[2].network,{mode:'isolated',subnet:suggestion.subnet,management:suggestion.management,
+      first:'10.77.40.16',dns:'192.168.10.1',internet:true});
+    assert.match($('.lab-network-summary').textContent,/10\.77\.40\.0\/24 via 192\.168\.10\.10/);
+    await click('#lab-edit');
+    assert.equal($('[name=lab_first]').value,'10.77.40.16');
+    await click('#lab-next');await click('#lab-fields [name=confirmed]');await click('#lab-next');
+    assert.equal(approved.length,0);
+    assert.equal(doc.activeElement.name,'network_confirmed');
+    await click('[name=network_confirmed]');await click('#lab-next');
+    assert.deepEqual(approved,[{plan_id:'plan',confirmed:true,risk_confirmed:false,network_confirmed:true}]);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});
+
+test('Test my lab binds peer machines, keeps employee sign-in manual and separates setup and test results',async()=>{
+  const f=await fixture({},true),{w}=f,doc=w.document,fetch=w.fetch;
+  const $=s=>doc.querySelector(s),click=async s=>{$(s).click();await f.settle()};
+  const machines=['dc','office','web','files'].map((key,i)=>({key,name:'lab-'+key,node:'pve',job_id:'job-'+i,
+    vmid:300+i,mode:'create',owned:true,after:[],status:'succeeded',platform:'windows',
+    checks:[['domain','directory'],['member'],['member','web'],['member','shares']][i],expected_domain:'lab.test'}));
+  const run={id:'office',name:'Small business',server_id:f.server.id,status:'succeeded',workspace:true,machines,
+    readiness:{id:'setup',status:'succeeded',results:[{key:'dc',check:'login',label:'Guest sign-in',status:'passed'}]}};
+  const root='/api/simple/labs/runs/office',submissions=[];
+  const info={...run,checked_at:3,machines:machines.map(m=>({...m,match:'unavailable'})),
+    practice:{company:'Acme & Co',controller:'dc',files:'lab-files',domain:'lab.test',employees:25}};
+  const scenario={key:'office',check:'intranet',label:'Read the company intranet',peer:'web'};
+  let mismatch=true;
+  w.fetch=async(url,opts)=>{
+    const result=data=>({ok:true,json:async()=>structuredClone(data)});
+    if(url===root)return result(run);
+    if(url===root+'/workspace')return result(info);
+    if(url===root+'/readiness/plan'){
+      assert.deepEqual(JSON.parse(opts.body),{mode:'experience'});
+      assert.equal(opts.headers['X-Proxmate-Server'],run.server_id);
+      return result({id:'review',mode:'experience',run_id:run.id,server_id:run.server_id,
+        machines:machines.map((m,i)=>({...m,address:'192.0.2.'+(10+i),credential_name:'Login '+i})),
+        scenarios:[{...scenario,peer:mismatch?'different':scenario.peer}]});
+    }
+    if(url===root+'/readiness/run'){
+      submissions.push(JSON.parse(opts.body));
+      run.experience={id:'test',status:'failed',checked_at:2,results:[{...scenario,status:'failed',hint:'Check DNS and port 80.'}]};
+      return result({id:'test'});
+    }
+    return fetch(url,opts);
+  };
+  try{
+    await w.openLabRun(run.id);await f.settle();
+    assert.match($('.lab-practice').textContent,/amelia\.bennett@lab\.test/);
+    assert.match($('.lab-practice').textContent,/lab-files\.lab\.test\\HR\\Welcome\.txt/);
+    assert.match($('.lab-practice').textContent,/Disable Amelia/);
+    await click('[data-test-lab]');
+    assert.match($('#lab-error').textContent,/destination changed/);
+    mismatch=false;
+    await click('#lab-next');await click('[data-test-lab]');
+    assert.match($('.lab-test-review').textContent,/lab-office → lab-web/);
+    assert.match($('.lab-test-review').textContent,/Login 2/);
+    await click('#lab-next');
+    assert.equal(submissions.length,0);
+    assert.equal(doc.activeElement.name,'confirmed');
+    await click('[name=confirmed]');await click('#lab-next');
+    assert.deepEqual(submissions,[{plan_id:'review',confirmed:true}]);
+    assert.match($('.lab-experience').textContent,/Check DNS and port 80/);
+    assert.match($('.lab-readiness').textContent,/Guest sign-in/);
+    run.experience.stale=true;await click('#lab-next');
+    assert.match($('.lab-experience').textContent,/Previous test results/);
+    assert.match($('.lab-progress').textContent,/Test again/);
+    run.retired_at=99;run.removed=machines.map(m=>m.key);
+    run.network={mode:'isolated',bridge:'pm99ff00',node:'pve',zone:'pz99ff00',management:'192.168.1.1',
+      via:'192.168.1.2',subnet:'10.77.40.0/24',gateway:'10.77.40.1',addresses:{web:'10.77.40.12',dc:'10.77.40.10'}};
+    run.network_status='succeeded';await click('#lab-next');
+    assert.match($('.lab-progress').textContent,/Network remains/);
+    assert.match($('.lab-progress').textContent,/4 VMs removed/);
+    assert.equal($('.lab-experience').textContent,'');
+    assert.match($('.lab-network-summary').textContent,/lab-dc.*lab-web/);
+    assert.ok($('[data-remove-network]'));
+    run.network.removed_at=100;await click('#lab-next');
+    assert.equal($('[data-remove-network]'),null);
+    assert.match($('.lab-network-summary').textContent,/Remove the route/);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.close()}
+});

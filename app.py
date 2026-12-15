@@ -21,7 +21,10 @@ import dashboard_backup
 import job_queue
 import lab_power
 import lab_maintenance
+import lab_network
+import lab_sdn
 import lab_readiness
+import lab_recovery
 import windows_artifacts
 import winrm_setup
 from provisioning import answer_recorder
@@ -356,7 +359,10 @@ def submit():
 
 def resume_guest(row, wait, payload, log):
     cfg=job_queue.job_config(payload)
-    record=manager.get('builds',row['id'])
+    build_id=payload['build_id'] if payload['action']=='lab-setup' else row['id']
+    record=manager.get('builds',build_id)
+    if payload['action']=='lab-setup':
+        lab_recovery.check_setup(manager,labs.deployment(payload['lab_run_id']),payload,row['id'])
     if (server.current()['id']!=wait['server_id'] or
         any(cfg[k]!=wait[k] or record[k]!=wait[k] for k in ('node','vmid')) or
         record['machine_identity']!=wait['identity']):
@@ -379,11 +385,12 @@ def resume_guest(row, wait, payload, log):
         con.execute('BEGIN IMMEDIATE')
         manager.save_verified(con,verified,credential,wait['identity'],previous)
         record.update(bootstrap_verified=True, verified_at=verified['verified_at'],connection_revision=verified['updated'])
-        con.execute("UPDATE records SET value=? WHERE kind='builds' AND id=?",(encode_payload(record),row['id']))
+        con.execute("UPDATE records SET value=? WHERE kind='builds' AND id=?",(encode_payload(record),build_id))
         con.execute('DELETE FROM job_waits WHERE job_id=?',(row['id'],))
         con.execute("UPDATE jobs SET status='running',updated=? WHERE id=?",(time.time(),row['id']))
     log('Guest login verified and connection saved.')
     if payload['action']=='simple': simple.finish_build(payload['plan'],log,row['id'])
+    elif payload['action']=='lab-setup': simple.finish_build(payload['plan'],log,build_id,attempt_id=row['id'])
     elif payload['action']=='lifecycle': lifecycle.finish_version_build(payload['plan'],log,row['id'])
     return True
 
@@ -416,12 +423,15 @@ def run_next_job():
         if (payload.get('lab_run_id') or lab_task) and payload.get('server_id')!=server.current()['id']:
             raise ValueError('The selected server changed after this lab was approved.')
         config=job_queue.job_config(payload)
+        if not wait and 'continued' in payload:
+            lab_recovery.before_start(manager,labs.deployment(payload['lab_run_id']),payload,row['id'])
         if not wait: diagnostics.event('job.started',action=row['action'],vmid=config.get('vmid'),queued_ms=round((time.time()-row['created'])*1000))
         password=config.get('windows',{}).get('admin_password','')
         revision=None
         if not wait and config.get('bootstrap',{}).get('verify'):
             revision=manager.get('credentials',config['bootstrap']['credential_id'])['updated']
-            if payload.get('plan',{}).get('build_credential_revision',revision)!=revision:
+            plan=payload.get('plan',{})
+            if plan.get('build_credential_revision',plan.get('lab_credential_revision',revision))!=revision:
                 raise ValueError('The saved build credential changed after review. Review the build again.')
         if wait:
             if not resume_guest(row,wait,payload,log): return True
@@ -429,7 +439,9 @@ def run_next_job():
         elif payload['action']=='temporary-vm': temporary_vms.execute(manager,payload,log)
         elif payload['action']=='guest-updates': guest_updates.execute(manager,payload['plan'],row['id'],log)
         elif payload['action']=='iso-job': iso_jobs.execute(manager,iso_uploads,payload['plan'],row['id'],log)
-        elif payload['action']=='lab-readiness':
+        elif payload['action']=='lab-network':
+            lab_sdn.execute(manager,labs.deployment(payload['lab_run_id']),payload,row['id'],log)
+        elif payload['action'] in ('lab-readiness','lab-experience'):
             lab_readiness.execute(manager,labs.deployment(payload['lab_run_id']),payload['plan'],row['id'],log)
         elif payload['action']=='lab-power':
             lab_power.execute(manager, labs.deployment(payload['lab_run_id']), payload['plan'], log)
@@ -441,6 +453,8 @@ def run_next_job():
             if payload['plan'].get('template_build'):
                 simple.finish_recovered_template(payload['plan']['template_build'],row['id'],log)
         elif payload['action'] in ('lifecycle','simple'):
+            if payload.get('lab_run_id') and payload['action']=='simple':
+                lab_network.before_build(labs.deployment(payload['lab_run_id']),config)
             (simple if payload['action']=='simple' else lifecycle).execute(payload['plan'],log,row['id'])
         else:
             result=execute(payload,log)
@@ -586,7 +600,9 @@ PINNED_REQUESTS = {
     'troubleshoot_machine', 'guest_update_inventory', 'guest_update_plan',
     'state', 'resources', 'build_console', 'machine_details', 'machine_connect', 'machine_backup', 'backup_inventory',
     'machine_remote_access', 'machine_metrics', 'machine_options', 'discover_drive_letters', 'winrm_review', 'editions', 'options',
-    'guest_recovery_plan', 'lab_plan', 'lab_inspect', 'lab_power_plan', 'lab_readiness_plan', 'lab_import', 'lab_export', 'lab_create_pack',
+    'guest_recovery_plan', 'lab_plan', 'lab_inspect', 'lab_power_plan', 'lab_readiness_plan', 'lab_continue_plan',
+    'lab_workspace_access','lab_network_suggestion','lab_network_removal_plan',
+    'lab_import', 'lab_export', 'lab_create_pack',
     'lab_machine_source', 'similar_machine_source', 'media_inventory', 'media_verify',
     'iso_usage','iso_plan','iso_chunk','lab_maintenance_plan','lab_insights','snapshots',
 }
